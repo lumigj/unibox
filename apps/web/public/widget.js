@@ -22,14 +22,29 @@
     return;
   }
 
+  var memStore = {};
+  function lsGet(k) {
+    try {
+      return window.localStorage.getItem(k);
+    } catch (e) {
+      return memStore[k] || null;
+    }
+  }
+  function lsSet(k, v) {
+    memStore[k] = v;
+    try {
+      window.localStorage.setItem(k, v);
+    } catch (e) {}
+  }
+
   var storageKey = 'unibox_visitor_' + accountId;
-  var visitorId = localStorage.getItem(storageKey);
+  var visitorId = lsGet(storageKey);
   if (!visitorId) {
     visitorId = 'v_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-    localStorage.setItem(storageKey, visitorId);
+    lsSet(storageKey, visitorId);
   }
-  var visitorName = localStorage.getItem(storageKey + '_name') || '';
-  var visitorEmail = localStorage.getItem(storageKey + '_email') || '';
+  var visitorName = lsGet(storageKey + '_name') || '';
+  var visitorEmail = lsGet(storageKey + '_email') || '';
 
   var host = document.createElement('div');
   host.id = 'unibox-livechat-host';
@@ -254,13 +269,13 @@
     if (nameInput) {
       nameInput.onchange = function () {
         visitorName = nameInput.value.trim();
-        localStorage.setItem(storageKey + '_name', visitorName);
+        lsSet(storageKey + '_name', visitorName);
       };
     }
     if (emailInput) {
       emailInput.onchange = function () {
         visitorEmail = emailInput.value.trim();
-        localStorage.setItem(storageKey + '_email', visitorEmail);
+        lsSet(storageKey + '_email', visitorEmail);
       };
     }
 
@@ -311,11 +326,11 @@
         if (!text && state.pendingAttachments.length === 0) return;
         if (nameInput) {
           visitorName = nameInput.value.trim();
-          localStorage.setItem(storageKey + '_name', visitorName);
+          lsSet(storageKey + '_name', visitorName);
         }
         if (emailInput) {
           visitorEmail = emailInput.value.trim();
-          localStorage.setItem(storageKey + '_email', visitorEmail);
+          lsSet(storageKey + '_email', visitorEmail);
         }
         state.sending = true;
         var atts = state.pendingAttachments.slice();
