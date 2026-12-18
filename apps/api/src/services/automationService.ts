@@ -487,17 +487,28 @@ export async function runInboundAutomation(params: {
           }
         } else if (action.type === 'create_task' && action.value.trim()) {
           const title = action.value.trim().replace(/\{\{contact\.name\}\}/g, contactName);
-          await supabase.from('tasks').insert({
-            workspace_id: workspaceId,
-            conversation_id: conversationId,
-            contact_id: contactId,
-            assignee_id: (convPatch.assignee_id as string | undefined) || (convRow?.assignee_id as string | null) || null,
-            title,
-            description: `由自动化规则「${rule.name}」自动创建`,
-            priority: (convPatch.priority as ConversationPriority | undefined) || 'normal',
-            status: 'open',
-            due_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
-          });
+          const { data: createdTask } = await supabase
+            .from('tasks')
+            .insert({
+              workspace_id: workspaceId,
+              conversation_id: conversationId,
+              contact_id: contactId,
+              assignee_id: (convPatch.assignee_id as string | undefined) || (convRow?.assignee_id as string | null) || null,
+              title,
+              description: `由自动化规则「${rule.name}」自动创建`,
+              priority: (convPatch.priority as ConversationPriority | undefined) || 'normal',
+              status: 'open',
+              due_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+            })
+            .select('id')
+            .single();
+          if (createdTask?.id) {
+            wsHub.broadcast(workspaceId, {
+              type: 'task:updated',
+              workspaceId,
+              taskId: String(createdTask.id)
+            });
+          }
         } else if (action.type === 'send_auto_reply' && action.value.trim()) {
           customAutoReplyText = action.value.trim().replace(/\{\{contact\.name\}\}/g, contactName);
         }

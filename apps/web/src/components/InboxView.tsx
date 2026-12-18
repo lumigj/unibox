@@ -1598,6 +1598,7 @@ function AttachmentList({
     <div className="mt-2 space-y-1.5">
       {attachments.map((att, idx) => {
         const isImg = att.contentType?.startsWith('image/') && Boolean(att.url);
+        const isAudio = att.contentType?.startsWith('audio/') && Boolean(att.url);
         if (isImg && att.url) {
           return (
             <div key={`${att.filename}_${idx}`} className="space-y-1">
@@ -1607,6 +1608,14 @@ function AttachmentList({
                 onClick={() => onPreviewImage(att.url!)}
                 className="max-w-[260px] max-h-[220px] rounded-[6px] border border-black/10 object-cover cursor-zoom-in"
               />
+            </div>
+          );
+        }
+
+        if (isAudio && att.url) {
+          return (
+            <div key={`${att.filename}_${idx}`} className="space-y-1">
+              <audio controls src={att.url} className="max-w-[260px] h-9" />
             </div>
           );
         }
