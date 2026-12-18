@@ -1,21 +1,26 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
-  Mail,
+  Copy,
+  ExternalLink,
   Pause,
   Play,
   Plus,
   RefreshCw,
   Trash2,
+  Webhook,
   X
 } from 'lucide-react';
 import {
+  CHANNEL_CATALOG,
   EMAIL_PRESETS,
   type ChannelAccountDTO,
+  type ChannelType,
   type ConnectEmailPayload,
   type EmailProviderPreset
 } from '@workai/shared';
-import { api } from '../lib/api.ts';
+import { api, API_BASE } from '../lib/api.ts';
+import { ChannelIcon } from './ChannelIcon.tsx';
 
 interface Props {
   workspaceId: string;
@@ -36,13 +41,31 @@ const PRESET_LIST: EmailProviderPreset[] = [
   'custom'
 ];
 
+const ADDABLE_CHANNELS: ChannelType[] = [
+  'telegram',
+  'email',
+  'webchat',
+  'whatsapp',
+  'messenger',
+  'instagram'
+];
+
 function formatRelTime(iso: string | null): string {
   if (!iso) return '尚未同步';
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
   if (diffSec < 60) return '刚刚';
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
-  return new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function randomVerifyToken(): string {
+  return `wn_verify_${Math.random().toString(36).slice(2, 12)}`;
 }
 
 export function ChannelsView({
@@ -54,7 +77,10 @@ export function ChannelsView({
   onToast,
   onGoInbox
 }: Props) {
-  const [modalOpen, setModalOpen] = useState(false);
+  const [modalChannel, setModalChannel] = useState<ChannelType | null>(null);
+  const [webhookModalAcc, setWebhookModalAcc] = useState<ChannelAccountDTO | null>(null);
+
+  // Email fields
   const [preset, setPreset] = useState<EmailProviderPreset>('gmail');
   const [displayName, setDisplayName] = useState('');
   const [emailAddr, setEmailAddr] = useState('');
@@ -68,6 +94,26 @@ export function ChannelsView({
   const [smtpPort, setSmtpPort] = useState(EMAIL_PRESETS.gmail.smtpPort);
   const [smtpSecure, setSmtpSecure] = useState(EMAIL_PRESETS.gmail.smtpSecure);
   const [initialLimit, setInitialLimit] = useState(30);
+
+  // Telegram fields
+  const [tgToken, setTgToken] = useState('');
+  const [tgName, setTgName] = useState('');
+
+  // WhatsApp & Meta Social fields
+  const [waPhoneId, setWaPhoneId] = useState('');
+  const [waPhoneNum, setWaPhoneNum] = useState('');
+  const [waWabaId, setWaWabaId] = useState('');
+  const [metaPageId, setMetaPageId] = useState('');
+  const [metaHandle, setMetaHandle] = useState('');
+  const [metaToken, setMetaToken] = useState('');
+  const [metaVerifyToken, setMetaVerifyToken] = useState(randomVerifyToken);
+  const [metaAppSecret, setMetaAppSecret] = useState('');
+  const [skipVerify, setSkipVerify] = useState(false);
+
+  // WebChat fields
+  const [wcDomain, setWcDomain] = useState('*');
+  const [wcWelcome, setWcWelcome] = useState('您好，有什么可以帮您？');
+  const [wcColor, setWcColor] = useState('#111111');
 
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -87,19 +133,45 @@ export function ChannelsView({
     setFormErr('');
   };
 
-  const resetModal = () => {
-    applyPreset('gmail');
-    setDisplayName('');
-    setEmailAddr('');
-    setUsername('');
-    setUsernameEdited(false);
-    setPassword('');
-    setInitialLimit(30);
-    setTestOkMsg('');
+  const openConnectModal = (ch: ChannelType) => {
     setFormErr('');
+    setTestOkMsg('');
+    setDisplayName('');
+    setSkipVerify(false);
+    setMetaVerifyToken(randomVerifyToken());
+    if (ch === 'email') {
+      applyPreset('gmail');
+      setEmailAddr('');
+      setUsername('');
+      setUsernameEdited(false);
+      setPassword('');
+      setInitialLimit(30);
+    } else if (ch === 'telegram') {
+      setTgToken('');
+      setTgName('');
+    } else if (ch === 'whatsapp') {
+      setWaPhoneId('');
+      setWaPhoneNum('');
+      setWaWabaId('');
+      setMetaToken('');
+      setMetaAppSecret('');
+      setSkipVerify(true);
+    } else if (ch === 'messenger' || ch === 'instagram') {
+      setMetaPageId('');
+      setMetaHandle('');
+      setMetaToken('');
+      setMetaAppSecret('');
+      setSkipVerify(true);
+    } else if (ch === 'webchat') {
+      setDisplayName(`${workspaceName} 官网客服`);
+      setWcDomain('*');
+      setWcWelcome('您好，有什么可以帮您？');
+      setWcColor('#111111');
+    }
+    setModalChannel(ch);
   };
 
-  const buildPayload = (): ConnectEmailPayload => ({
+  const buildEmailPayload = (): ConnectEmailPayload => ({
     provider_preset: preset,
     display_name: displayName.trim() || emailAddr.trim().split('@')[0] || 'Support Email',
     account_address: emailAddr.trim(),
@@ -119,8 +191,39 @@ export function ChannelsView({
     setTestOkMsg('');
     setTesting(true);
     try {
-      const res = await api.testEmailChannel(workspaceId, buildPayload());
-      setTestOkMsg(res.message);
+      if (modalChannel === 'email') {
+        const res = await api.testEmailChannel(workspaceId, buildEmailPayload());
+        setTestOkMsg(res.message);
+      } else if (modalChannel === 'telegram') {
+        const res = await api.testTelegramChannel(workspaceId, {
+          display_name: tgName.trim(),
+          botToken: tgToken.trim()
+        });
+        if (res.bot && !tgName.trim()) setTgName(res.bot.firstName);
+        setTestOkMsg(res.message);
+      } else if (modalChannel === 'whatsapp') {
+        const res = await api.testWhatsAppChannel(workspaceId, {
+          display_name: displayName.trim() || 'WhatsApp Business',
+          phoneNumberId: waPhoneId.trim(),
+          displayPhoneNumber: waPhoneNum.trim(),
+          wabaId: waWabaId.trim(),
+          accessToken: metaToken.trim(),
+          verifyToken: metaVerifyToken.trim(),
+          appSecret: metaAppSecret.trim()
+        });
+        setTestOkMsg(res.message);
+      } else if (modalChannel === 'messenger' || modalChannel === 'instagram') {
+        const res = await api.testMetaSocialChannel(workspaceId, {
+          channel_type: modalChannel,
+          display_name: displayName.trim() || CHANNEL_CATALOG[modalChannel].shortLabel,
+          pageId: metaPageId.trim(),
+          pageHandle: metaHandle.trim(),
+          accessToken: metaToken.trim(),
+          verifyToken: metaVerifyToken.trim(),
+          appSecret: metaAppSecret.trim()
+        });
+        setTestOkMsg(res.message);
+      }
     } catch (err) {
       setFormErr(err instanceof Error ? err.message : '连接测试失败');
     } finally {
@@ -128,17 +231,58 @@ export function ChannelsView({
     }
   };
 
-  const handleConnect = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormErr('');
     setTestOkMsg('');
     setSaving(true);
     try {
-      await api.connectEmailChannel(workspaceId, buildPayload());
-      setModalOpen(false);
-      resetModal();
+      if (modalChannel === 'email') {
+        await api.connectEmailChannel(workspaceId, buildEmailPayload());
+        onToast('邮箱已接入，正在同步历史邮件');
+      } else if (modalChannel === 'telegram') {
+        await api.connectTelegramChannel(workspaceId, {
+          display_name: tgName.trim(),
+          botToken: tgToken.trim()
+        });
+        onToast('Telegram Bot 已接入，实时轮询已开启，发消息给 Bot 即可在收件箱查看');
+      } else if (modalChannel === 'whatsapp') {
+        const { channel } = await api.connectWhatsAppChannel(workspaceId, {
+          display_name: displayName.trim() || 'WhatsApp Business',
+          phoneNumberId: waPhoneId.trim(),
+          displayPhoneNumber: waPhoneNum.trim(),
+          wabaId: waWabaId.trim(),
+          accessToken: metaToken.trim(),
+          verifyToken: metaVerifyToken.trim(),
+          appSecret: metaAppSecret.trim(),
+          skipVerify
+        });
+        setWebhookModalAcc(channel);
+        onToast(skipVerify ? 'WhatsApp 配置已保存（待接通 WABA）' : 'WhatsApp Cloud API 已接入');
+      } else if (modalChannel === 'messenger' || modalChannel === 'instagram') {
+        const { channel } = await api.connectMetaSocialChannel(workspaceId, {
+          channel_type: modalChannel,
+          display_name: displayName.trim() || CHANNEL_CATALOG[modalChannel].shortLabel,
+          pageId: metaPageId.trim(),
+          pageHandle: metaHandle.trim(),
+          accessToken: metaToken.trim(),
+          verifyToken: metaVerifyToken.trim(),
+          appSecret: metaAppSecret.trim(),
+          skipVerify
+        });
+        setWebhookModalAcc(channel);
+        onToast(`${CHANNEL_CATALOG[modalChannel].label} 配置已保存`);
+      } else if (modalChannel === 'webchat') {
+        await api.connectWebchatChannel(workspaceId, {
+          display_name: displayName.trim() || '官网在线客服',
+          allowedDomain: wcDomain.trim() || '*',
+          welcomeMessage: wcWelcome.trim(),
+          accentColor: wcColor
+        });
+        onToast('官网在线客服已创建，点击「打开访客测试页」即可体验实时对话');
+      }
+      setModalChannel(null);
       await onRefresh();
-      onToast('邮箱已接入，正在同步历史邮件到收件箱');
     } catch (err) {
       setFormErr(err instanceof Error ? err.message : '接入失败');
     } finally {
@@ -151,9 +295,10 @@ export function ChannelsView({
       const res = await api.syncChannel(workspaceId, acc.id);
       await onRefresh();
       onToast(
-        res.newMessages > 0
-          ? `${acc.account_address} 同步完成，新增 ${res.newMessages} 条消息`
-          : `${acc.account_address} 已是最新`
+        res.note ||
+          (res.newMessages > 0
+            ? `${acc.display_name} 同步完成，新增 ${res.newMessages} 条消息`
+            : `${acc.display_name} 已是最新`)
       );
     } catch (err) {
       await onRefresh();
@@ -166,30 +311,42 @@ export function ChannelsView({
     try {
       await api.updateChannel(workspaceId, acc.id, { status: next });
       await onRefresh();
-      onToast(next === 'paused' ? `已暂停同步 ${acc.account_address}` : `已恢复同步 ${acc.account_address}`);
+      onToast(next === 'paused' ? `已暂停 ${acc.display_name}` : `已启用 ${acc.display_name}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : '更新状态失败');
     }
   };
 
   const handleDelete = async (acc: ChannelAccountDTO) => {
-    if (!window.confirm(`确认解绑「${acc.account_address}」？该账号在此空间下的历史邮件记录也会同步清除。`)) {
+    if (!window.confirm(`确认解绑「${acc.display_name} (${acc.account_address})」？关联的聊天记录也会一并清除。`)) {
       return;
     }
     try {
       await api.deleteChannel(workspaceId, acc.id);
       await onRefresh();
-      onToast(`已解绑 ${acc.account_address}`);
+      onToast(`已解绑 ${acc.display_name}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : '解绑失败');
     }
   };
 
-  const emailChannels = channels.filter((c) => c.channel_type === 'email');
+  const copyText = async (txt: string, label: string) => {
+    await navigator.clipboard.writeText(txt);
+    onToast(`已复制${label}`);
+  };
+
+  const apiOrigin = API_BASE || window.location.origin;
+
+  const getWebhookUrl = (acc: ChannelAccountDTO) => {
+    if (acc.channel_type === 'whatsapp') {
+      return `${apiOrigin}/api/webhooks/whatsapp/${acc.id}`;
+    }
+    return `${apiOrigin}/api/webhooks/meta/${acc.channel_type}/${acc.id}`;
+  };
 
   return (
     <div className="flex-1 bg-white border border-[#D3CEC6] rounded-[10px] overflow-y-auto">
-      <div className="max-w-[920px] mx-auto px-8 py-6">
+      <div className="max-w-[940px] mx-auto px-8 py-6">
         <div className="flex items-start justify-between gap-4 mb-6">
           <div>
             <h1 className="text-[20px] font-semibold tracking-tight text-[#111111] m-0">
@@ -197,97 +354,71 @@ export function ChannelsView({
             </h1>
             <p className="text-[12.5px] text-[#666666] mt-1 mb-0">
               当前空间：<span className="text-[#111111] font-medium">{workspaceName}</span> ·
-              支持接入多个邮箱账号，所有收发邮件自动聚合至统一收件箱
+              每个租户独立配置多平台账号，消息统一聚合到收件箱
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              resetModal();
-              setModalOpen(true);
-            }}
-            className="btn-primary h-[34px] px-3.5 text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer flex-none"
-          >
-            <Plus size={14} />
-            <span>接入邮箱账号</span>
-          </button>
+          {channels.length > 0 && (
+            <button
+              type="button"
+              onClick={onGoInbox}
+              className="btn-secondary h-[34px] px-3.5 text-[12.5px] font-medium cursor-pointer flex-none"
+            >
+              前往收件箱 →
+            </button>
+          )}
         </div>
 
-        {/* Connected Email Accounts */}
+        {/* Connected Accounts Section */}
         <div className="mb-7">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-[12px] font-semibold text-[#666666] m-0">
-              已接入邮箱 · {emailChannels.length}
-            </h2>
-            {emailChannels.length > 0 && (
-              <button
-                type="button"
-                onClick={onGoInbox}
-                className="text-[12px] text-[#333333] hover:text-[#FF5600] cursor-pointer"
-              >
-                前往统一收件箱 →
-              </button>
-            )}
-          </div>
-
+          <h2 className="text-[12px] font-semibold text-[#666666] mb-2">
+            已接入账号 · {channels.length}
+          </h2>
           <div className="border border-[#D3CEC6] rounded-[10px] bg-white overflow-hidden">
-            {emailChannels.length === 0 ? (
-              <div className="py-12 px-6 text-center">
-                <div className="w-10 h-10 rounded-[8px] bg-[#F1EEE9] text-[#111111] grid place-items-center mx-auto mb-3">
-                  <Mail size={18} />
-                </div>
-                <div className="text-[14px] font-medium text-[#111111]">
-                  当前空间还没有接入邮箱账号
-                </div>
-                <p className="text-[12.5px] text-[#666666] mt-1 mb-4">
-                  接入 Gmail、Outlook 或任意企业邮箱（IMAP/SMTP），立即在统一收件箱集中查看与回复客户邮件
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetModal();
-                    setModalOpen(true);
-                  }}
-                  className="btn-primary h-8 px-4 text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus size={14} />
-                  <span>接入第一个邮箱</span>
-                </button>
+            {channels.length === 0 ? (
+              <div className="py-9 px-6 text-center text-[13px] text-[#666666]">
+                当前空间暂未接入任何渠道账号，请从下方选择 <b>Telegram Bot</b>、<b>Email</b> 或 <b>Website Live Chat</b> 快速接入测试。
               </div>
             ) : (
-              emailChannels.map((acc) => {
+              channels.map((acc) => {
                 const isSyncing = syncingIds.has(acc.id) || acc.status === 'syncing';
-                const presetLabel =
-                  EMAIL_PRESETS[acc.provider_preset as EmailProviderPreset]?.label || 'IMAP / SMTP';
+                const meta = CHANNEL_CATALOG[acc.channel_type];
+                const canSync = acc.channel_type === 'email' || acc.channel_type === 'telegram';
+                const isWebhook =
+                  acc.channel_type === 'whatsapp' ||
+                  acc.channel_type === 'messenger' ||
+                  acc.channel_type === 'instagram';
+
                 return (
                   <div
                     key={acc.id}
                     className="flex items-center gap-3.5 px-4 py-3.5 border-b border-[#E7E3DB] last:border-b-0 hover:bg-[#FAF9F6] transition-colors"
                   >
-                    <div className="w-8 h-8 rounded-[7px] bg-[#F1EEE9] text-[#111111] grid place-items-center flex-none">
-                      <Mail size={15} />
-                    </div>
+                    <ChannelIcon type={acc.channel_type} boxed />
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-[13.5px] font-medium text-[#111111] truncate">
                           {acc.display_name}
                         </span>
-                        <span className="font-mono text-[11px] text-[#666666] bg-[#F1EEE9] px-1.5 py-0.5 rounded-[4px]">
-                          {presetLabel}
+                        <span className="font-mono text-[10.5px] text-[#666666] bg-[#F1EEE9] px-1.5 py-0.5 rounded-[4px]">
+                          {meta.shortLabel}
                         </span>
                       </div>
                       <div className="text-[12px] text-[#666666] truncate mt-0.5">
-                        {acc.account_address} · 上次同步：{formatRelTime(acc.last_synced_at)}
+                        {acc.account_address}
+                        {canSync ? ` · 上次同步：${formatRelTime(acc.last_synced_at)}` : ''}
                       </div>
                       {acc.status === 'error' && acc.last_error && (
-                        <div className="text-[11.5px] text-[#C41C1C] mt-1 truncate" title={acc.last_error}>
+                        <div
+                          className="text-[11.5px] text-[#C41C1C] mt-1 truncate"
+                          title={acc.last_error}
+                        >
                           {acc.last_error}
                         </div>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-[12px] whitespace-nowrap mr-2">
+                    <div className="flex items-center gap-1.5 text-[12px] whitespace-nowrap mr-1">
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
                           isSyncing
@@ -315,25 +446,48 @@ export function ChannelsView({
                           : acc.status === 'connected'
                             ? '已连接'
                             : acc.status === 'error'
-                              ? '同步异常'
+                              ? '异常'
                               : '已暂停'}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-none">
-                      <button
-                        type="button"
-                        disabled={isSyncing || acc.status === 'paused'}
-                        onClick={() => handleSync(acc)}
-                        className="btn-secondary h-7 px-2.5 text-[12px] inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <RefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
-                        <span>立即同步</span>
-                      </button>
+                      {canSync && (
+                        <button
+                          type="button"
+                          disabled={isSyncing || acc.status === 'paused'}
+                          onClick={() => handleSync(acc)}
+                          className="btn-secondary h-7 px-2.5 text-[12px] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
+                          <span>立即同步</span>
+                        </button>
+                      )}
+                      {isWebhook && (
+                        <button
+                          type="button"
+                          onClick={() => setWebhookModalAcc(acc)}
+                          className="btn-secondary h-7 px-2.5 text-[12px] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Webhook size={12} />
+                          <span>Webhook</span>
+                        </button>
+                      )}
+                      {acc.channel_type === 'webchat' && (
+                        <a
+                          href={`/?widgetDemo=${encodeURIComponent(acc.id)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn-secondary h-7 px-2.5 text-[12px] inline-flex items-center gap-1 no-underline"
+                        >
+                          <ExternalLink size={12} />
+                          <span>访客测试页</span>
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleTogglePause(acc)}
-                        title={acc.status === 'paused' ? '恢复同步' : '暂停同步'}
+                        title={acc.status === 'paused' ? '恢复' : '暂停'}
                         className="btn-secondary w-7 h-7 grid place-items-center cursor-pointer"
                       >
                         {acc.status === 'paused' ? <Play size={12} /> : <Pause size={12} />}
@@ -341,7 +495,7 @@ export function ChannelsView({
                       <button
                         type="button"
                         onClick={() => handleDelete(acc)}
-                        title="解绑账号"
+                        title="解绑"
                         className="w-7 h-7 rounded-[6px] border border-[#E7E3DB] grid place-items-center text-[#666666] hover:text-[#C41C1C] hover:border-[#E8C2C2] hover:bg-[#FDF0F0] cursor-pointer"
                       >
                         <Trash2 size={12} />
@@ -354,230 +508,531 @@ export function ChannelsView({
           </div>
         </div>
 
-        {/* Extensible Adapters Preview */}
+        {/* Add New Integration Catalog */}
         <div>
           <h2 className="text-[12px] font-semibold text-[#666666] mb-2">
-            扩展渠道（基于统一 ChannelAdapter 架构预留）
+            添加渠道账号 · {ADDABLE_CHANNELS.length}
           </h2>
-          <div className="border border-[#E7E3DB] rounded-[10px] bg-[#FAF9F6] overflow-hidden">
-            {[
-              { name: 'Telegram Bot', desc: 'BotFather Token 接入 · 本地免公网 Long Polling 双向收发' },
-              { name: 'WhatsApp Cloud API (WABA)', desc: 'Meta 官方 Webhook 验签 + 模板消息与 24h 会话回复' },
-              { name: 'Website Live Chat', desc: '一行嵌入脚本 · 访客实时对话直连统一收件箱' }
-            ].map((item) => (
-              <div
-                key={item.name}
-                className="flex items-center justify-between px-4 py-3 border-b border-[#E7E3DB] last:border-b-0"
-              >
-                <div>
-                  <div className="text-[13px] font-medium text-[#333333]">{item.name}</div>
-                  <div className="text-[12px] text-[#666666]">{item.desc}</div>
+          <div className="border border-[#D3CEC6] rounded-[10px] bg-white overflow-hidden">
+            {ADDABLE_CHANNELS.map((ch) => {
+              const meta = CHANNEL_CATALOG[ch];
+              const count = channels.filter((c) => c.channel_type === ch).length;
+              const localReady = ch === 'telegram' || ch === 'email' || ch === 'webchat';
+              return (
+                <div
+                  key={ch}
+                  className="flex items-center gap-3.5 px-4 py-3.5 border-b border-[#E7E3DB] last:border-b-0 hover:bg-[#FAF9F6] transition-colors"
+                >
+                  <ChannelIcon type={ch} boxed />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13.5px] font-medium text-[#111111]">{meta.label}</span>
+                      {localReady && (
+                        <span className="text-[10.5px] font-medium text-[#2F6A5E] bg-[#EDF4F2] border border-[#C3D8D3] px-1.5 py-0.2 rounded-[4px]">
+                          本地立即可测
+                        </span>
+                      )}
+                      {count > 0 && (
+                        <span className="font-mono text-[11px] text-[#666666]">已接 {count} 个</span>
+                      )}
+                    </div>
+                    <div className="text-[12px] text-[#666666] mt-0.5 truncate">
+                      {meta.description}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openConnectModal(ch)}
+                    className={`${count > 0 ? 'btn-secondary' : 'btn-primary'} h-8 px-3.5 text-[12.5px] font-medium inline-flex items-center gap-1 cursor-pointer flex-none`}
+                  >
+                    <Plus size={13} />
+                    <span>{count > 0 ? '再接一个' : '接入'}</span>
+                  </button>
                 </div>
-                <span className="font-mono text-[11px] text-[#999999] bg-white border border-[#E7E3DB] px-2 py-0.5 rounded-[4px]">
-                  下一阶段
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>
 
-      {/* Connect Email Modal */}
-      {modalOpen && (
+      {/* Connect Channel Modal */}
+      {modalChannel && (
         <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4">
           <div className="w-full max-w-[540px] max-h-[90vh] bg-white border border-[#D3CEC6] rounded-[10px] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E7E3DB]">
-              <div>
-                <h2 className="text-[15px] font-semibold text-[#111111] m-0">接入邮箱账号（IMAP / SMTP）</h2>
-                <p className="text-[12px] text-[#666666] mt-0.5 mb-0">
-                  凭证经 AES-256-GCM 加密落库，仅属于当前空间「{workspaceName}」
-                </p>
+              <div className="flex items-center gap-2.5">
+                <ChannelIcon type={modalChannel} boxed />
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#111111] m-0">
+                    接入 {CHANNEL_CATALOG[modalChannel].label}
+                  </h2>
+                  <p className="text-[12px] text-[#666666] mt-0.5 mb-0">
+                    凭证经 AES-256-GCM 加密落库，仅归属空间「{workspaceName}」
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={() => setModalChannel(null)}
                 className="w-7 h-7 rounded-[6px] grid place-items-center text-[#666666] hover:bg-[#F1EEE9] cursor-pointer"
               >
                 <X size={15} />
               </button>
             </div>
 
-            <form onSubmit={handleConnect} className="p-5 overflow-y-auto space-y-4">
-              {/* Preset Selector */}
-              <div>
-                <label className="block text-[12px] font-medium text-[#333333] mb-1.5">
-                  邮件服务商预设
-                </label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {PRESET_LIST.map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => applyPreset(p)}
-                      className={`h-8 px-2 rounded-[6px] text-[12px] border text-center truncate cursor-pointer transition-colors ${
-                        preset === p
-                          ? 'bg-[#111111] text-white border-[#111111] font-medium'
-                          : 'bg-white text-[#333333] border-[#D3CEC6] hover:bg-[#FAF9F6]'
-                      }`}
-                    >
-                      {EMAIL_PRESETS[p].label.split(' / ')[0]}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[11.5px] text-[#666666] mt-1.5 mb-0">
-                  {EMAIL_PRESETS[preset].hint}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[12px] font-medium text-[#333333] mb-1">
-                    发件 / 显示名称 *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="例如：Sales Desk"
-                    className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[12px] font-medium text-[#333333] mb-1">
-                    邮箱地址 *
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={emailAddr}
-                    onChange={(e) => {
-                      setEmailAddr(e.target.value);
-                      if (!usernameEdited) setUsername(e.target.value);
-                    }}
-                    placeholder="sales@company.com"
-                    className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[12px] font-medium text-[#333333] mb-1">
-                    登录账号（默认同邮箱）*
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={usernameEdited ? username : emailAddr}
-                    onChange={(e) => {
-                      setUsernameEdited(true);
-                      setUsername(e.target.value);
-                    }}
-                    placeholder="sales@company.com"
-                    className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[12px] font-medium text-[#333333] mb-1">
-                    密码 / 应用专用密码 *
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="填入 App Password 或授权码"
-                    className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
-                  />
-                </div>
-              </div>
-
-              {/* IMAP / SMTP Config */}
-              <div className="p-3.5 rounded-[8px] bg-[#FAF9F6] border border-[#E7E3DB] space-y-3">
-                <div className="grid grid-cols-[1fr_84px_72px] gap-2 items-end">
+            <form onSubmit={handleSave} className="p-5 overflow-y-auto space-y-4">
+              {/* EMAIL FORM */}
+              {modalChannel === 'email' && (
+                <>
                   <div>
-                    <label className="block text-[11.5px] font-medium text-[#666666] mb-1">
-                      IMAP 收信服务器
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1.5">
+                      邮件服务商预设
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {PRESET_LIST.map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => applyPreset(p)}
+                          className={`h-8 px-2 rounded-[6px] text-[12px] border text-center truncate cursor-pointer ${
+                            preset === p
+                              ? 'bg-[#111111] text-white border-[#111111] font-medium'
+                              : 'bg-white text-[#333333] border-[#D3CEC6] hover:bg-[#FAF9F6]'
+                          }`}
+                        >
+                          {EMAIL_PRESETS[p].label.split(' / ')[0]}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11.5px] text-[#666666] mt-1.5 mb-0">
+                      {EMAIL_PRESETS[preset].hint}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        显示名称 *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder="Sales Desk"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        邮箱地址 *
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={emailAddr}
+                        onChange={(e) => {
+                          setEmailAddr(e.target.value);
+                          if (!usernameEdited) setUsername(e.target.value);
+                        }}
+                        placeholder="sales@company.com"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        登录账号 *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={usernameEdited ? username : emailAddr}
+                        onChange={(e) => {
+                          setUsernameEdited(true);
+                          setUsername(e.target.value);
+                        }}
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        密码 / 应用专用密码 *
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="App Password"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-[8px] bg-[#FAF9F6] border border-[#E7E3DB] space-y-2.5">
+                    <div className="grid grid-cols-[1fr_80px_70px] gap-2 items-end">
+                      <div>
+                        <label className="block text-[11.5px] text-[#666666] mb-1">IMAP 服务器</label>
+                        <input
+                          type="text"
+                          required
+                          value={imapHost}
+                          onChange={(e) => setImapHost(e.target.value)}
+                          className="w-full h-8 px-2.5 rounded-[6px] border border-[#D3CEC6] bg-white text-[12px] font-mono outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11.5px] text-[#666666] mb-1">端口</label>
+                        <input
+                          type="number"
+                          required
+                          value={imapPort}
+                          onChange={(e) => setImapPort(Number(e.target.value))}
+                          className="w-full h-8 px-2 rounded-[6px] border border-[#D3CEC6] bg-white text-[12px] font-mono outline-none"
+                        />
+                      </div>
+                      <label className="flex items-center gap-1 h-8 text-[12px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={imapSecure}
+                          onChange={(e) => setImapSecure(e.target.checked)}
+                          className="accent-[#111111]"
+                        />
+                        <span>TLS</span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-[1fr_80px_70px] gap-2 items-end">
+                      <div>
+                        <label className="block text-[11.5px] text-[#666666] mb-1">SMTP 服务器</label>
+                        <input
+                          type="text"
+                          required
+                          value={smtpHost}
+                          onChange={(e) => setSmtpHost(e.target.value)}
+                          className="w-full h-8 px-2.5 rounded-[6px] border border-[#D3CEC6] bg-white text-[12px] font-mono outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11.5px] text-[#666666] mb-1">端口</label>
+                        <input
+                          type="number"
+                          required
+                          value={smtpPort}
+                          onChange={(e) => setSmtpPort(Number(e.target.value))}
+                          className="w-full h-8 px-2 rounded-[6px] border border-[#D3CEC6] bg-white text-[12px] font-mono outline-none"
+                        />
+                      </div>
+                      <label className="flex items-center gap-1 h-8 text-[12px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={smtpSecure}
+                          onChange={(e) => setSmtpSecure(e.target.checked)}
+                          className="accent-[#111111]"
+                        />
+                        <span>TLS</span>
+                      </label>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* TELEGRAM FORM */}
+              {modalChannel === 'telegram' && (
+                <>
+                  <div className="p-3 rounded-[7px] bg-[#FAF9F6] border border-[#E7E3DB] text-[12px] text-[#333333] leading-relaxed">
+                    <b>30 秒获取 Bot Token：</b> 在 Telegram 搜索 <code>@BotFather</code> → 发送{' '}
+                    <code>/newbot</code> → 复制返回的 HTTP API Token 贴到下面。接入后本地免公网即可每 4 秒自动接收真消息并直接回复。
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                      Bot Token *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={tgToken}
+                      onChange={(e) => setTgToken(e.target.value)}
+                      placeholder="123456789:AAHxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] font-mono outline-none focus:border-[#111111]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                      显示名称（选填，默认读取 Bot 名称）
+                    </label>
+                    <input
+                      type="text"
+                      value={tgName}
+                      onChange={(e) => setTgName(e.target.value)}
+                      placeholder="例如：Straits SG 客服机器人"
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                    />
+                  </div>
+                </>
+              )}
+
+              {/* WHATSAPP CLOUD API FORM */}
+              {modalChannel === 'whatsapp' && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        显示名称 *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder="WhatsApp 官号"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        展示手机号（选填）
+                      </label>
+                      <input
+                        type="text"
+                        value={waPhoneNum}
+                        onChange={(e) => setWaPhoneNum(e.target.value)}
+                        placeholder="+65 8820 4100"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] font-mono outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        Phone Number ID *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={waPhoneId}
+                        onChange={(e) => setWaPhoneId(e.target.value)}
+                        placeholder="Meta 开发者后台获取"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12.5px] font-mono outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        WABA ID（选填）
+                      </label>
+                      <input
+                        type="text"
+                        value={waWabaId}
+                        onChange={(e) => setWaWabaId(e.target.value)}
+                        placeholder="WhatsApp Business Account ID"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12.5px] font-mono outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                      Permanent Access Token *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={metaToken}
+                      onChange={(e) => setMetaToken(e.target.value)}
+                      placeholder="EAA..."
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12.5px] font-mono outline-none focus:border-[#111111]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        Webhook Verify Token *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={metaVerifyToken}
+                        onChange={(e) => setMetaVerifyToken(e.target.value)}
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12px] font-mono outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        App Secret（选填，用于验签）
+                      </label>
+                      <input
+                        type="password"
+                        value={metaAppSecret}
+                        onChange={(e) => setMetaAppSecret(e.target.value)}
+                        placeholder="HMAC SHA-256"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12px] font-mono outline-none"
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-[12px] text-[#333333] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={skipVerify}
+                      onChange={(e) => setSkipVerify(e.target.checked)}
+                      className="accent-[#111111]"
+                    />
+                    <span>暂不校验 Meta 连通性（先保存配置与 Webhook，待 WABA 审核通过后启用）</span>
+                  </label>
+                </>
+              )}
+
+              {/* MESSENGER / INSTAGRAM FORM */}
+              {(modalChannel === 'messenger' || modalChannel === 'instagram') && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        显示名称 *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder={modalChannel === 'instagram' ? 'IG 官方私信' : 'FB 主页私信'}
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        {modalChannel === 'instagram' ? 'IG 账号名（选填）' : '主页名称（选填）'}
+                      </label>
+                      <input
+                        type="text"
+                        value={metaHandle}
+                        onChange={(e) => setMetaHandle(e.target.value)}
+                        placeholder={modalChannel === 'instagram' ? '@orchardhealth.sg' : 'Straits Advisory SG'}
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                      {modalChannel === 'instagram' ? 'Instagram Business Account ID *' : 'Facebook Page ID *'}
                     </label>
                     <input
                       type="text"
                       required
-                      value={imapHost}
-                      onChange={(e) => setImapHost(e.target.value)}
-                      placeholder="imap.gmail.com"
-                      className="w-full h-8 px-2.5 rounded-[6px] border border-[#D3CEC6] bg-white text-[12.5px] font-mono outline-none focus:border-[#111111]"
+                      value={metaPageId}
+                      onChange={(e) => setMetaPageId(e.target.value)}
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12.5px] font-mono outline-none focus:border-[#111111]"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11.5px] font-medium text-[#666666] mb-1">端口</label>
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                      Page Access Token *
+                    </label>
                     <input
-                      type="number"
+                      type="password"
                       required
-                      value={imapPort}
-                      onChange={(e) => setImapPort(Number(e.target.value))}
-                      className="w-full h-8 px-2.5 rounded-[6px] border border-[#D3CEC6] bg-white text-[12.5px] font-mono outline-none focus:border-[#111111]"
+                      value={metaToken}
+                      onChange={(e) => setMetaToken(e.target.value)}
+                      placeholder="EAA..."
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12.5px] font-mono outline-none focus:border-[#111111]"
                     />
                   </div>
-                  <label className="flex items-center gap-1.5 h-8 text-[12px] text-[#333333] cursor-pointer">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        Webhook Verify Token *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={metaVerifyToken}
+                        onChange={(e) => setMetaVerifyToken(e.target.value)}
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12px] font-mono outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        App Secret（选填）
+                      </label>
+                      <input
+                        type="password"
+                        value={metaAppSecret}
+                        onChange={(e) => setMetaAppSecret(e.target.value)}
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12px] font-mono outline-none"
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-[12px] text-[#333333] cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={imapSecure}
-                      onChange={(e) => setImapSecure(e.target.checked)}
+                      checked={skipVerify}
+                      onChange={(e) => setSkipVerify(e.target.checked)}
                       className="accent-[#111111]"
                     />
-                    <span>SSL/TLS</span>
+                    <span>暂不校验 Meta 连通性（仅保存配置待后续启用）</span>
                   </label>
-                </div>
+                </>
+              )}
 
-                <div className="grid grid-cols-[1fr_84px_72px] gap-2 items-end">
+              {/* WEBCHAT FORM */}
+              {modalChannel === 'webchat' && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        挂件名称 *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        允许嵌入域名
+                      </label>
+                      <input
+                        type="text"
+                        value={wcDomain}
+                        onChange={(e) => setWcDomain(e.target.value)}
+                        placeholder="* 或 straitscorp.sg"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] font-mono outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                  </div>
                   <div>
-                    <label className="block text-[11.5px] font-medium text-[#666666] mb-1">
-                      SMTP 发信服务器
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                      访客欢迎语
                     </label>
                     <input
                       type="text"
-                      required
-                      value={smtpHost}
-                      onChange={(e) => setSmtpHost(e.target.value)}
-                      placeholder="smtp.gmail.com"
-                      className="w-full h-8 px-2.5 rounded-[6px] border border-[#D3CEC6] bg-white text-[12.5px] font-mono outline-none focus:border-[#111111]"
+                      value={wcWelcome}
+                      onChange={(e) => setWcWelcome(e.target.value)}
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11.5px] font-medium text-[#666666] mb-1">端口</label>
-                    <input
-                      type="number"
-                      required
-                      value={smtpPort}
-                      onChange={(e) => setSmtpPort(Number(e.target.value))}
-                      className="w-full h-8 px-2.5 rounded-[6px] border border-[#D3CEC6] bg-white text-[12.5px] font-mono outline-none focus:border-[#111111]"
-                    />
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1">主题色</label>
+                    <div className="flex items-center gap-2">
+                      {['#111111', '#2F6A5E', '#FF5600', '#1D4ED8'].map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setWcColor(c)}
+                          className={`w-6 h-6 rounded-full cursor-pointer ${
+                            wcColor === c ? 'ring-2 ring-offset-2 ring-[#111111]' : ''
+                          }`}
+                          style={{ background: c }}
+                        />
+                      ))}
+                    </div>
                   </div>
-                  <label className="flex items-center gap-1.5 h-8 text-[12px] text-[#333333] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={smtpSecure}
-                      onChange={(e) => setSmtpSecure(e.target.checked)}
-                      className="accent-[#111111]"
-                    />
-                    <span>SSL/TLS</span>
-                  </label>
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-[11.5px] text-[#666666]">首次同步拉取最近邮件数</span>
-                  <select
-                    value={initialLimit}
-                    onChange={(e) => setInitialLimit(Number(e.target.value))}
-                    className="h-7 px-2 rounded-[5px] border border-[#D3CEC6] bg-white text-[12px] outline-none"
-                  >
-                    <option value={15}>最近 15 封</option>
-                    <option value={30}>最近 30 封</option>
-                    <option value={50}>最近 50 封</option>
-                  </select>
-                </div>
-              </div>
+                </>
+              )}
 
               {testOkMsg && (
                 <div className="flex items-center gap-2 px-3 py-2 rounded-[6px] bg-[#EDF4F2] border border-[#C3D8D3] text-[#2F6A5E] text-[12.5px]">
@@ -593,18 +1048,22 @@ export function ChannelsView({
               )}
 
               <div className="flex items-center justify-between pt-2 border-t border-[#E7E3DB]">
-                <button
-                  type="button"
-                  disabled={testing || saving || !emailAddr || !password}
-                  onClick={handleTest}
-                  className="btn-secondary h-8 px-3.5 text-[12.5px] cursor-pointer"
-                >
-                  {testing ? '正在检测连通性...' : '测试连接'}
-                </button>
+                {modalChannel !== 'webchat' ? (
+                  <button
+                    type="button"
+                    disabled={testing || saving}
+                    onClick={handleTest}
+                    className="btn-secondary h-8 px-3.5 text-[12.5px] cursor-pointer"
+                  >
+                    {testing ? '检测中...' : '测试连接'}
+                  </button>
+                ) : (
+                  <span className="text-[11.5px] text-[#666666]">创建后即可打开访客测试页实时对话</span>
+                )}
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setModalOpen(false)}
+                    onClick={() => setModalChannel(null)}
                     className="btn-secondary h-8 px-3.5 text-[12.5px] cursor-pointer"
                   >
                     取消
@@ -614,11 +1073,87 @@ export function ChannelsView({
                     disabled={saving || testing}
                     className="btn-primary h-8 px-4 text-[12.5px] font-medium cursor-pointer"
                   >
-                    {saving ? '验证并保存中...' : '保存并同步'}
+                    {saving ? '保存中...' : modalChannel === 'webchat' ? '创建挂件' : '保存并接入'}
                   </button>
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Webhook Info Modal for WABA / Messenger / Instagram */}
+      {webhookModalAcc && (
+        <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4">
+          <div className="w-full max-w-[500px] bg-white border border-[#D3CEC6] rounded-[10px] overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E7E3DB]">
+              <h2 className="text-[15px] font-semibold text-[#111111] m-0">
+                Meta Webhook 回调配置 · {webhookModalAcc.display_name}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setWebhookModalAcc(null)}
+                className="w-7 h-7 rounded-[6px] grid place-items-center text-[#666666] hover:bg-[#F1EEE9] cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-[12.5px] text-[#666666] m-0">
+                部署到公网域名（或使用 Cloudflare Tunnel / ngrok）后，将以下两项填入 Meta 开发者后台的 Webhook 配置即可实时接收消息：
+              </p>
+              <div>
+                <label className="block text-[11.5px] font-medium text-[#666666] mb-1">
+                  Callback URL
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    readOnly
+                    value={getWebhookUrl(webhookModalAcc)}
+                    className="flex-1 h-8 px-2.5 rounded-[6px] border border-[#D3CEC6] bg-[#FAF9F6] text-[12px] font-mono outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => copyText(getWebhookUrl(webhookModalAcc), 'Callback URL')}
+                    className="btn-secondary h-8 px-2.5 inline-flex items-center gap-1 text-[12px] cursor-pointer"
+                  >
+                    <Copy size={12} />
+                    <span>复制</span>
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11.5px] font-medium text-[#666666] mb-1">
+                  Verify Token
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    readOnly
+                    value={String(webhookModalAcc.config_public?.verifyToken || '—')}
+                    className="flex-1 h-8 px-2.5 rounded-[6px] border border-[#D3CEC6] bg-[#FAF9F6] text-[12px] font-mono outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyText(String(webhookModalAcc.config_public?.verifyToken || ''), 'Verify Token')
+                    }
+                    className="btn-secondary h-8 px-2.5 inline-flex items-center gap-1 text-[12px] cursor-pointer"
+                  >
+                    <Copy size={12} />
+                    <span>复制</span>
+                  </button>
+                </div>
+              </div>
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setWebhookModalAcc(null)}
+                  className="btn-primary h-8 px-4 text-[12.5px] cursor-pointer"
+                >
+                  知道了
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Mail,
   Paperclip,
   Plus,
   RefreshCw,
   Search,
   Send
 } from 'lucide-react';
-import type {
-  ChannelAccountDTO,
-  ConversationDTO,
-  MessageDTO
+import {
+  CHANNEL_CATALOG,
+  type ChannelAccountDTO,
+  type ChannelType,
+  type ConversationDTO,
+  type MessageDTO
 } from '@workai/shared';
 import { api } from '../lib/api.ts';
+import { ChannelIcon } from './ChannelIcon.tsx';
 
 interface Props {
   workspaceId: string;
@@ -22,9 +24,11 @@ interface Props {
   activeMessages: MessageDTO[];
   loadingMessages: boolean;
   syncingAll: boolean;
+  channelTypeFilter: string;
   accountFilter: string;
   searchQuery: string;
   onSelectConversation: (convId: string) => void;
+  onChangeChannelTypeFilter: (ch: string) => void;
   onChangeAccountFilter: (accountId: string) => void;
   onChangeSearch: (q: string) => void;
   onSyncAll: () => void;
@@ -62,9 +66,11 @@ export function InboxView({
   activeMessages,
   loadingMessages,
   syncingAll,
+  channelTypeFilter,
   accountFilter,
   searchQuery,
   onSelectConversation,
+  onChangeChannelTypeFilter,
   onChangeAccountFilter,
   onChangeSearch,
   onSyncAll,
@@ -102,7 +108,7 @@ export function InboxView({
       const { message } = await api.replyConversation(workspaceId, activeConv.id, replyText.trim());
       setReplyText('');
       onMessageSent(activeConv.id, message);
-      onToast('邮件已发出');
+      onToast(activeConv.channel_type === 'email' ? '邮件已发出' : '消息已发送');
     } catch (err) {
       onToast(err instanceof Error ? err.message : '发送失败');
     } finally {
@@ -140,10 +146,15 @@ export function InboxView({
     }
   };
 
+  const activeChannelTypes = Array.from(new Set(channels.map((c) => c.channel_type)));
+  const hasSyncable = channels.some(
+    (c) => (c.channel_type === 'email' || c.channel_type === 'telegram') && c.status !== 'paused'
+  );
+
   return (
     <div className="flex-1 flex min-w-0 min-h-0 bg-white border border-[#D3CEC6] rounded-[10px] overflow-hidden">
-      {/* Left Pane: Aggregated Conversation List */}
-      <div className="w-[296px] flex-none border-r border-[#E7E3DB] flex flex-col min-h-0 bg-white">
+      {/* Left Pane: Omnichannel Conversation List */}
+      <div className="w-[300px] flex-none border-r border-[#E7E3DB] flex flex-col min-h-0 bg-white">
         <div className="border-b border-[#E7E3DB] flex-none">
           <div className="h-[50px] px-4 flex items-center gap-1.5">
             <span className="text-[14.5px] font-semibold tracking-tight text-[#111111]">收件箱</span>
@@ -164,9 +175,9 @@ export function InboxView({
             </button>
             <button
               type="button"
-              disabled={syncingAll || channels.length === 0}
+              disabled={syncingAll || !hasSyncable}
               onClick={onSyncAll}
-              title="立即同步全部邮箱"
+              title="立即同步 Email & Telegram"
               className="w-7 h-7 rounded-[6px] grid place-items-center text-[#666666] hover:bg-[#F1EEE9] hover:text-[#111111] disabled:opacity-40 cursor-pointer"
             >
               <RefreshCw size={14} className={syncingAll ? 'animate-spin text-[#FF5600]' : ''} />
@@ -181,42 +192,63 @@ export function InboxView({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => onChangeSearch(e.target.value)}
-                  placeholder="搜索联系人、主题或内容..."
+                  placeholder="搜索联系人、主题或消息内容..."
                   className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[12.5px] text-[#111111]"
                 />
               </div>
             </div>
           )}
 
-          {/* Account Filter Pills (Shows all connected email accounts in this tenant) */}
+          {/* Channel Type & Account Filter Pills */}
           {channels.length > 0 && (
             <div className="px-3 pb-2.5 flex items-center gap-1 flex-wrap">
               <button
                 type="button"
-                onClick={() => onChangeAccountFilter('all')}
+                onClick={() => {
+                  onChangeChannelTypeFilter('all');
+                  onChangeAccountFilter('all');
+                }}
                 className={`h-6 px-2 rounded-[5px] text-[11.5px] cursor-pointer transition-colors ${
-                  accountFilter === 'all'
+                  channelTypeFilter === 'all' && accountFilter === 'all'
                     ? 'bg-[#111111] text-white font-medium'
                     : 'bg-[#F1EEE9] text-[#666666] hover:text-[#111111]'
                 }`}
               >
-                全部账号
+                全部
               </button>
-              {channels.map((ch) => (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => onChangeAccountFilter(ch.id)}
-                  title={ch.account_address}
-                  className={`h-6 px-2 rounded-[5px] text-[11.5px] max-w-[140px] truncate cursor-pointer transition-colors ${
-                    accountFilter === ch.id
-                      ? 'bg-[#111111] text-white font-medium'
-                      : 'bg-[#F1EEE9] text-[#666666] hover:text-[#111111]'
-                  }`}
-                >
-                  {ch.display_name}
-                </button>
-              ))}
+              {activeChannelTypes.length > 1
+                ? activeChannelTypes.map((ct) => (
+                    <button
+                      key={ct}
+                      type="button"
+                      onClick={() => {
+                        onChangeChannelTypeFilter(ct);
+                        onChangeAccountFilter('all');
+                      }}
+                      className={`h-6 px-2 rounded-[5px] text-[11.5px] inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        channelTypeFilter === ct
+                          ? 'bg-[#111111] text-white font-medium'
+                          : 'bg-[#F1EEE9] text-[#666666] hover:text-[#111111]'
+                      }`}
+                    >
+                      <span>{CHANNEL_CATALOG[ct].shortLabel}</span>
+                    </button>
+                  ))
+                : channels.map((ch) => (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => onChangeAccountFilter(ch.id)}
+                      title={ch.account_address}
+                      className={`h-6 px-2 rounded-[5px] text-[11.5px] max-w-[140px] truncate cursor-pointer transition-colors ${
+                        accountFilter === ch.id
+                          ? 'bg-[#111111] text-white font-medium'
+                          : 'bg-[#F1EEE9] text-[#666666] hover:text-[#111111]'
+                      }`}
+                    >
+                      {ch.display_name}
+                    </button>
+                  ))}
             </div>
           )}
         </div>
@@ -225,12 +257,9 @@ export function InboxView({
         <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
           {channels.length === 0 ? (
             <div className="p-6 text-center mt-8">
-              <div className="w-9 h-9 rounded-[8px] bg-[#F1EEE9] text-[#111111] grid place-items-center mx-auto mb-2.5">
-                <Mail size={16} />
-              </div>
-              <div className="text-[13px] font-medium text-[#111111]">尚未接入邮箱</div>
+              <div className="text-[13px] font-medium text-[#111111]">尚未接入任何渠道</div>
               <p className="text-[12px] text-[#666666] mt-1 mb-3.5">
-                接入邮箱账号后，所有往来邮件会自动聚合显示在这里
+                接入 Telegram Bot、Email、WhatsApp 或官网客服后，所有聊天记录自动聚合在这里
               </p>
               <button
                 type="button"
@@ -238,17 +267,18 @@ export function InboxView({
                 className="btn-primary h-8 px-3.5 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
               >
                 <Plus size={13} />
-                <span>接入邮箱</span>
+                <span>接入渠道账号</span>
               </button>
             </div>
           ) : conversations.length === 0 ? (
             <div className="p-6 text-center text-[12.5px] text-[#666666] mt-8">
-              {syncingAll ? '正在同步历史邮件...' : '当前筛选下暂无聊天记录'}
+              {syncingAll ? '正在拉取最新消息...' : '暂无聊天记录（向已接入的 Bot/邮箱发条消息即可实时出现）'}
             </div>
           ) : (
             conversations.map((c) => {
               const active = c.id === activeConvId;
-              const name = c.contact?.display_name || c.contact?.email || '未知联系人';
+              const name = c.contact?.display_name || c.contact?.email || c.contact?.phone || '未知联系人';
+              const chType = (c.channel_type || 'email') as ChannelType;
               return (
                 <button
                   key={c.id}
@@ -258,8 +288,13 @@ export function InboxView({
                     active ? 'bg-[#F1EEE9]' : 'hover:bg-[#FAF9F6]'
                   }`}
                 >
-                  <div className="w-8 h-8 rounded-full bg-[#E7E3DB] text-[#111111] text-[11px] font-semibold grid place-items-center flex-none mt-0.5">
-                    {initialsOf(name)}
+                  <div className="relative flex-none mt-0.5">
+                    <div className="w-8 h-8 rounded-full bg-[#E7E3DB] text-[#111111] text-[11px] font-semibold grid place-items-center">
+                      {initialsOf(name)}
+                    </div>
+                    <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-white border border-[#E7E3DB] grid place-items-center">
+                      <ChannelIcon type={chType} size={10} />
+                    </span>
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -270,9 +305,9 @@ export function InboxView({
                         {formatTime(c.last_message_at)}
                       </span>
                     </div>
-                    <div className="text-[12px] text-[#333333] truncate mt-0.5">
-                      {c.subject || '(无主题)'}
-                    </div>
+                    {chType === 'email' && c.subject && (
+                      <div className="text-[12px] text-[#333333] truncate mt-0.5">{c.subject}</div>
+                    )}
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className="text-[11.5px] text-[#666666] truncate flex-1">
                         {c.last_message_preview}
@@ -283,10 +318,11 @@ export function InboxView({
                         </span>
                       )}
                     </div>
-                    {channels.length > 1 && c.channel_account && (
+                    {c.channel_account && (
                       <div className="mt-1 inline-flex items-center gap-1 text-[10.5px] text-[#666666] bg-white border border-[#E7E3DB] px-1.5 py-0.2 rounded-[4px] max-w-full truncate">
-                        <Mail size={10} className="flex-none" />
-                        <span className="truncate">{c.channel_account.display_name}</span>
+                        <span className="truncate">
+                          {CHANNEL_CATALOG[chType].shortLabel} · {c.channel_account.display_name}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -297,33 +333,33 @@ export function InboxView({
         </div>
       </div>
 
-      {/* Middle Pane: Message History & Live SMTP Reply */}
+      {/* Middle Pane: Message Thread & Live Multi-Channel Reply */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-white">
         {!activeConv ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
             <div className="text-[14px] font-medium text-[#111111]">选择一条会话查看完整记录</div>
             <p className="text-[12.5px] text-[#666666] mt-1">
-              所有已接入邮箱的往来记录都会按会话线程自动整理
+              来自 Telegram、Email、WhatsApp、官网等渠道的对话都在这里统一回复
             </p>
           </div>
         ) : (
           <>
-            {/* Conversation Header */}
             <div className="h-[50px] px-5 border-b border-[#E7E3DB] flex items-center gap-3 flex-none">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-[14.5px] font-semibold text-[#111111] truncate m-0">
-                    {activeConv.contact?.display_name || activeConv.contact?.email}
-                  </h2>
-                  {activeConv.channel_account && (
-                    <span className="font-mono text-[11px] text-[#666666] bg-[#FAF9F6] border border-[#E7E3DB] px-2 py-0.5 rounded-[4px] truncate max-w-[240px]">
-                      {activeConv.channel_account.account_address}
-                    </span>
-                  )}
-                </div>
+              <div className="min-w-0 flex-1 flex items-center gap-2">
+                <ChannelIcon type={activeConv.channel_type} size={15} />
+                <h2 className="text-[14.5px] font-semibold text-[#111111] truncate m-0">
+                  {activeConv.contact?.display_name ||
+                    activeConv.contact?.email ||
+                    activeConv.contact?.phone ||
+                    '客户'}
+                </h2>
+                {activeConv.channel_account && (
+                  <span className="font-mono text-[11px] text-[#666666] bg-[#FAF9F6] border border-[#E7E3DB] px-2 py-0.5 rounded-[4px] truncate max-w-[220px]">
+                    {activeConv.channel_account.account_address}
+                  </span>
+                )}
               </div>
 
-              {/* Single crisp AI Auto-Reply toggle (matching our finalized UX!) */}
               <button
                 type="button"
                 onClick={handleToggleAI}
@@ -344,15 +380,15 @@ export function InboxView({
               </button>
             </div>
 
-            {/* Subject Sub-header */}
-            <div className="px-5 py-2 bg-[#FAF9F6] border-b border-[#E7E3DB] text-[12px] text-[#666666] flex items-center justify-between gap-2 flex-none">
-              <span className="truncate">
-                主题：<b className="font-medium text-[#111111]">{activeConv.subject || '(无主题)'}</b>
-              </span>
-              <span className="font-mono text-[11px] flex-none">{activeMessages.length} 条消息</span>
-            </div>
+            {activeConv.channel_type === 'email' && (
+              <div className="px-5 py-2 bg-[#FAF9F6] border-b border-[#E7E3DB] text-[12px] text-[#666666] flex items-center justify-between gap-2 flex-none">
+                <span className="truncate">
+                  主题：<b className="font-medium text-[#111111]">{activeConv.subject || '(无主题)'}</b>
+                </span>
+                <span className="font-mono text-[11px] flex-none">{activeMessages.length} 条消息</span>
+              </div>
+            )}
 
-            {/* Messages Stream */}
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5 min-h-0">
               {loadingMessages ? (
                 <div className="text-center text-[12.5px] text-[#999999] py-10">加载聊天记录中...</div>
@@ -379,9 +415,7 @@ export function InboxView({
                       </div>
                       <div
                         className={`max-w-[78%] rounded-[14px] px-4 py-2.5 text-[13.5px] leading-[1.6] whitespace-pre-wrap break-words ${
-                          isOut
-                            ? 'bg-[#EDF2F8] text-[#111111]'
-                            : 'bg-[#F5F4F0] text-[#111111]'
+                          isOut ? 'bg-[#EDF2F8] text-[#111111]' : 'bg-[#F5F4F0] text-[#111111]'
                         }`}
                       >
                         {m.body_text}
@@ -394,9 +428,11 @@ export function InboxView({
                               >
                                 <Paperclip size={11} />
                                 <span>{att.filename}</span>
-                                <span className="text-[#999999] font-mono">
-                                  {Math.max(1, Math.round(att.size / 1024))}KB
-                                </span>
+                                {att.size > 0 && (
+                                  <span className="text-[#999999] font-mono">
+                                    {Math.max(1, Math.round(att.size / 1024))}KB
+                                  </span>
+                                )}
                               </span>
                             ))}
                           </div>
@@ -409,7 +445,6 @@ export function InboxView({
               <div ref={bottomRef} />
             </div>
 
-            {/* Reply Composer */}
             <div className="px-5 py-3.5 border-t border-[#E7E3DB] bg-white flex-none">
               <div className="border border-[#D3CEC6] rounded-[10px] bg-white focus-within:border-[#111111] transition-colors overflow-hidden">
                 <textarea
@@ -422,13 +457,14 @@ export function InboxView({
                       void handleSendReply();
                     }
                   }}
-                  placeholder="输入邮件回复内容（Ctrl + Enter 发送）..."
+                  placeholder={`回复 ${CHANNEL_CATALOG[activeConv.channel_type].shortLabel} 消息（Ctrl + Enter 发送）...`}
                   className="w-full px-3.5 pt-3 pb-1 border-0 outline-none resize-none text-[13.5px] text-[#111111] placeholder:text-[#999999]"
                 />
                 <div className="px-3.5 py-2 flex items-center justify-between gap-2">
                   <span className="text-[11.5px] text-[#999999] truncate">
-                    通过 {activeConv.channel_account?.account_address || 'Email'} 回复给{' '}
-                    {activeConv.contact?.email}
+                    通过 {CHANNEL_CATALOG[activeConv.channel_type].shortLabel} (
+                    {activeConv.channel_account?.account_address || activeConv.channel_account?.display_name}
+                    ) 发送
                   </span>
                   <button
                     type="button"
@@ -437,7 +473,7 @@ export function InboxView({
                     className="btn-primary h-7 px-3.5 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer flex-none"
                   >
                     <Send size={12} />
-                    <span>{sending ? '发送中...' : '发送邮件'}</span>
+                    <span>{sending ? '发送中...' : '发送'}</span>
                   </button>
                 </div>
               </div>
@@ -447,7 +483,7 @@ export function InboxView({
       </div>
 
       {/* Right Pane: Pure White Borderless Contact Details */}
-      <div className="w-[296px] flex-none border-l border-[#E7E3DB] bg-white flex flex-col min-h-0">
+      <div className="w-[292px] flex-none border-l border-[#E7E3DB] bg-white flex flex-col min-h-0">
         <div className="h-[50px] px-4 border-b border-[#E7E3DB] flex items-center">
           <span className="text-[13px] font-semibold text-[#111111]">客户信息</span>
         </div>
@@ -465,7 +501,7 @@ export function InboxView({
                   {activeConv.contact?.display_name || '未命名'}
                 </div>
                 <div className="text-[12px] text-[#666666] truncate">
-                  {activeConv.contact?.email || '—'}
+                  {activeConv.contact?.email || activeConv.contact?.phone || '—'}
                 </div>
               </div>
             </div>
@@ -473,10 +509,12 @@ export function InboxView({
             <div className="divide-y divide-[#E7E3DB] text-[12.5px]">
               <div className="py-2 flex items-center justify-between gap-2">
                 <span className="text-[#666666] flex-none">来源渠道</span>
-                <span className="text-[#111111] font-medium">Email (IMAP/SMTP)</span>
+                <span className="text-[#111111] font-medium">
+                  {CHANNEL_CATALOG[activeConv.channel_type].label}
+                </span>
               </div>
               <div className="py-2 flex items-center justify-between gap-2">
-                <span className="text-[#666666] flex-none">接收邮箱</span>
+                <span className="text-[#666666] flex-none">接入账号</span>
                 <span className="text-[#111111] truncate font-mono text-[11.5px]">
                   {activeConv.channel_account?.account_address || '—'}
                 </span>

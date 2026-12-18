@@ -123,7 +123,7 @@ export function Sidebar({
                       <div className="flex-1 min-w-0">
                         <div className="text-[12.5px] font-medium truncate">{w.name}</div>
                         <div className="text-[11px] text-[#666666] truncate">
-                          {w.channel_count ?? 0} 个邮箱账号
+                          {w.channel_count ?? 0} 个渠道账号
                           {w.tagline ? ` · ${w.tagline}` : ''}
                         </div>
                       </div>

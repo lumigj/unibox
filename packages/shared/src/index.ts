@@ -6,6 +6,59 @@ export type ChannelType =
   | 'instagram'
   | 'webchat';
 
+export interface ChannelTypeMeta {
+  type: ChannelType;
+  label: string;
+  shortLabel: string;
+  description: string;
+  mode: 'polling' | 'webhook' | 'widget';
+}
+
+export const CHANNEL_CATALOG: Record<ChannelType, ChannelTypeMeta> = {
+  email: {
+    type: 'email',
+    label: 'Email (IMAP / SMTP)',
+    shortLabel: 'Email',
+    description: '支持 Gmail、Outlook、腾讯/阿里企业邮与自定义邮箱双向同步回信',
+    mode: 'polling'
+  },
+  telegram: {
+    type: 'telegram',
+    label: 'Telegram Bot',
+    shortLabel: 'Telegram',
+    description: '通过 @BotFather Token 接入，支持本地实时 Long Polling 双向收发',
+    mode: 'polling'
+  },
+  whatsapp: {
+    type: 'whatsapp',
+    label: 'WhatsApp Cloud API (WABA)',
+    shortLabel: 'WhatsApp',
+    description: 'Meta 官方 WABA Webhook 接入，支持签名校验与 24h 会话回复',
+    mode: 'webhook'
+  },
+  messenger: {
+    type: 'messenger',
+    label: 'Facebook Messenger',
+    shortLabel: 'Messenger',
+    description: '接入 Facebook 主页私信，Webhook 接收并经 Graph API 直接回复',
+    mode: 'webhook'
+  },
+  instagram: {
+    type: 'instagram',
+    label: 'Instagram DM',
+    shortLabel: 'Instagram',
+    description: '接入 Instagram 专业账号私信，实时同步并支持收件箱统一回复',
+    mode: 'webhook'
+  },
+  webchat: {
+    type: 'webchat',
+    label: 'Website Live Chat',
+    shortLabel: 'WebChat',
+    description: '自有网页在线客服挂件，一行脚本嵌入官网并自带访客实测页',
+    mode: 'widget'
+  }
+};
+
 export type EmailProviderPreset =
   | 'gmail'
   | 'outlook'
@@ -107,24 +160,14 @@ export interface WorkspaceDTO {
   unread_count?: number;
 }
 
-export interface EmailPublicConfig {
-  imapHost: string;
-  imapPort: number;
-  imapSecure: boolean;
-  smtpHost: string;
-  smtpPort: number;
-  smtpSecure: boolean;
-  username: string;
-}
-
 export interface ChannelAccountDTO {
   id: string;
   workspace_id: string;
   channel_type: ChannelType;
-  provider_preset: EmailProviderPreset | string;
+  provider_preset: string;
   display_name: string;
   account_address: string;
-  config_public: EmailPublicConfig & Record<string, unknown>;
+  config_public: Record<string, unknown>;
   status: 'connected' | 'syncing' | 'error' | 'paused';
   last_synced_at: string | null;
   last_error: string | null;
@@ -144,6 +187,40 @@ export interface ConnectEmailPayload {
   smtpPort: number;
   smtpSecure: boolean;
   initialSyncLimit?: number;
+}
+
+export interface ConnectTelegramPayload {
+  display_name?: string;
+  botToken: string;
+}
+
+export interface ConnectWhatsAppPayload {
+  display_name: string;
+  phoneNumberId: string;
+  displayPhoneNumber?: string;
+  wabaId?: string;
+  accessToken: string;
+  verifyToken: string;
+  appSecret?: string;
+  skipVerify?: boolean;
+}
+
+export interface ConnectMetaSocialPayload {
+  channel_type: 'messenger' | 'instagram';
+  display_name: string;
+  pageId: string;
+  pageHandle?: string;
+  accessToken: string;
+  verifyToken: string;
+  appSecret?: string;
+  skipVerify?: boolean;
+}
+
+export interface ConnectWebchatPayload {
+  display_name: string;
+  allowedDomain?: string;
+  welcomeMessage?: string;
+  accentColor?: string;
 }
 
 export interface ContactDTO {
@@ -170,7 +247,10 @@ export interface ConversationDTO {
   last_message_preview: string;
   last_message_at: string;
   contact?: ContactDTO;
-  channel_account?: Pick<ChannelAccountDTO, 'id' | 'display_name' | 'account_address' | 'channel_type' | 'provider_preset'>;
+  channel_account?: Pick<
+    ChannelAccountDTO,
+    'id' | 'display_name' | 'account_address' | 'channel_type' | 'provider_preset'
+  >;
 }
 
 export interface AttachmentMeta {

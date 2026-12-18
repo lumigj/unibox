@@ -9,6 +9,8 @@ import { startBackgroundSyncLoop } from './services/syncService.js';
 import { registerWorkspaceRoutes } from './routes/workspaces.js';
 import { registerChannelRoutes } from './routes/channels.js';
 import { registerConversationRoutes } from './routes/conversations.js';
+import { registerWebhookRoutes } from './routes/webhooks.js';
+import { registerWidgetRoutes } from './routes/widget.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -25,7 +27,7 @@ const app = Fastify({
 });
 
 await app.register(cors, {
-  origin: [env.WEB_ORIGIN, 'http://localhost:5173', 'http://127.0.0.1:5173'],
+  origin: true,
   credentials: true
 });
 
@@ -37,11 +39,13 @@ app.get('/api/health', async () => ({
   time: new Date().toISOString()
 }));
 
-// Authenticate every /api/* route except /api/health
+const PUBLIC_API_PREFIXES = ['/api/health', '/api/webhooks/', '/api/widget/'];
+
+// Authenticate every /api/* route except public health, webhook & widget endpoints
 app.addHook('preHandler', async (req, reply) => {
-  if (!req.url.startsWith('/api/') || req.url.startsWith('/api/health')) {
-    return;
-  }
+  if (!req.url.startsWith('/api/')) return;
+  if (PUBLIC_API_PREFIXES.some((p) => req.url.startsWith(p))) return;
+
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (!token) {
@@ -63,6 +67,8 @@ app.get('/api/me', async (req) => ({
 await registerWorkspaceRoutes(app);
 await registerChannelRoutes(app);
 await registerConversationRoutes(app);
+await registerWebhookRoutes(app);
+await registerWidgetRoutes(app);
 
 // Authenticated WebSocket stream scoped per workspaceId
 app.get<{ Querystring: { token?: string; workspaceId?: string } }>(

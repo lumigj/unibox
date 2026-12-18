@@ -1,6 +1,10 @@
 import type {
   ChannelAccountDTO,
   ConnectEmailPayload,
+  ConnectMetaSocialPayload,
+  ConnectTelegramPayload,
+  ConnectWebchatPayload,
+  ConnectWhatsAppPayload,
   ContactDTO,
   ConversationDTO,
   MessageDTO,
@@ -9,7 +13,7 @@ import type {
 } from '@workai/shared';
 import { supabase } from './supabase.ts';
 
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) || '';
+export const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) || '';
 
 async function getAccessToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();
@@ -55,14 +59,53 @@ export const api = {
   connectEmailChannel: (wsId: string, payload: ConnectEmailPayload) =>
     apiFetch<{ channel: ChannelAccountDTO; syncing: boolean }>(
       `/api/workspaces/${wsId}/channels/email`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload)
-      }
+      { method: 'POST', body: JSON.stringify(payload) }
     ),
 
+  testTelegramChannel: (wsId: string, payload: ConnectTelegramPayload) =>
+    apiFetch<{ ok: boolean; message: string; bot?: { username: string; firstName: string } }>(
+      `/api/workspaces/${wsId}/channels/telegram/test`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  connectTelegramChannel: (wsId: string, payload: ConnectTelegramPayload) =>
+    apiFetch<{ channel: ChannelAccountDTO; syncing: boolean }>(
+      `/api/workspaces/${wsId}/channels/telegram`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  testWhatsAppChannel: (wsId: string, payload: ConnectWhatsAppPayload) =>
+    apiFetch<{ ok: boolean; message: string }>(`/api/workspaces/${wsId}/channels/whatsapp/test`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  connectWhatsAppChannel: (wsId: string, payload: ConnectWhatsAppPayload) =>
+    apiFetch<{ channel: ChannelAccountDTO }>(`/api/workspaces/${wsId}/channels/whatsapp`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  testMetaSocialChannel: (wsId: string, payload: ConnectMetaSocialPayload) =>
+    apiFetch<{ ok: boolean; message: string }>(`/api/workspaces/${wsId}/channels/meta/test`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  connectMetaSocialChannel: (wsId: string, payload: ConnectMetaSocialPayload) =>
+    apiFetch<{ channel: ChannelAccountDTO }>(`/api/workspaces/${wsId}/channels/meta`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  connectWebchatChannel: (wsId: string, payload: ConnectWebchatPayload) =>
+    apiFetch<{ channel: ChannelAccountDTO }>(`/api/workspaces/${wsId}/channels/webchat`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
   syncChannel: (wsId: string, accountId: string) =>
-    apiFetch<{ ok: boolean; newMessages: number }>(
+    apiFetch<{ ok: boolean; newMessages: number; note?: string }>(
       `/api/workspaces/${wsId}/channels/${accountId}/sync`,
       { method: 'POST', body: '{}' }
     ),
@@ -84,10 +127,11 @@ export const api = {
 
   listConversations: (
     wsId: string,
-    params?: { accountId?: string; q?: string; status?: string }
+    params?: { accountId?: string; channelType?: string; q?: string; status?: string }
   ) => {
     const qs = new URLSearchParams();
     if (params?.accountId && params.accountId !== 'all') qs.set('accountId', params.accountId);
+    if (params?.channelType && params.channelType !== 'all') qs.set('channelType', params.channelType);
     if (params?.q) qs.set('q', params.q);
     if (params?.status && params.status !== 'all') qs.set('status', params.status);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
@@ -152,13 +196,11 @@ export function connectWorkspaceWs(
         const parsed = JSON.parse(String(evt.data)) as RealtimeEvent;
         onEvent(parsed);
       } catch {
-        // ignore malformed frames
+        // ignore
       }
     };
     socket.onclose = () => {
-      if (!closed) {
-        retryTimer = setTimeout(open, 3500);
-      }
+      if (!closed) retryTimer = setTimeout(open, 3500);
     };
   };
 

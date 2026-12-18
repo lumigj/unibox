@@ -14,8 +14,18 @@ import { Sidebar } from './components/Sidebar.tsx';
 import { InboxView } from './components/InboxView.tsx';
 import { ChannelsView } from './components/ChannelsView.tsx';
 import { WorkspaceModal } from './components/WorkspaceModal.tsx';
+import { WidgetDemoPage } from './components/WidgetDemoPage.tsx';
 
 export default function App() {
+  const widgetDemoAccountId = new URLSearchParams(window.location.search).get('widgetDemo');
+  if (widgetDemoAccountId) {
+    return <WidgetDemoPage accountId={widgetDemoAccountId} />;
+  }
+
+  return <AuthenticatedApp />;
+}
+
+function AuthenticatedApp() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
@@ -33,6 +43,7 @@ export default function App() {
   const [activeMessages, setActiveMessages] = useState<MessageDTO[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
+  const [channelTypeFilter, setChannelTypeFilter] = useState<string>('all');
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set());
@@ -46,10 +57,9 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToastMsg(''), 3200);
+    toastTimer.current = setTimeout(() => setToastMsg(''), 3400);
   }, []);
 
-  // 1. Auth session bootstrap & listener
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
@@ -70,7 +80,6 @@ export default function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  // 2. Load workspaces for logged-in user
   const loadWorkspaces = useCallback(async () => {
     try {
       const { workspaces: list } = await api.listWorkspaces();
@@ -87,21 +96,19 @@ export default function App() {
   }, [showToast]);
 
   useEffect(() => {
-    if (session) {
-      void loadWorkspaces();
-    }
+    if (session) void loadWorkspaces();
   }, [session, loadWorkspaces]);
 
-  // 3. Load workspace channels & conversations
   const loadWorkspaceData = useCallback(
-    async (wsId: string, opts?: { accountId?: string; q?: string }) => {
+    async (wsId: string) => {
       if (!wsId) return;
       try {
         const [{ channels: chList }, { conversations: convList }] = await Promise.all([
           api.listChannels(wsId),
           api.listConversations(wsId, {
-            accountId: opts?.accountId ?? accountFilter,
-            q: opts?.q ?? searchQuery
+            accountId: accountFilter,
+            channelType: channelTypeFilter,
+            q: searchQuery
           })
         ]);
         setChannels(chList);
@@ -114,16 +121,13 @@ export default function App() {
         showToast(err instanceof Error ? err.message : '加载空间数据失败');
       }
     },
-    [accountFilter, searchQuery, showToast]
+    [accountFilter, channelTypeFilter, searchQuery, showToast]
   );
 
   useEffect(() => {
-    if (activeWsId) {
-      void loadWorkspaceData(activeWsId);
-    }
-  }, [activeWsId, accountFilter, searchQuery, loadWorkspaceData]);
+    if (activeWsId) void loadWorkspaceData(activeWsId);
+  }, [activeWsId, channelTypeFilter, accountFilter, searchQuery, loadWorkspaceData]);
 
-  // 4. Load messages when active conversation changes
   useEffect(() => {
     if (!activeWsId || !activeConvId) {
       setActiveMessages([]);
@@ -151,7 +155,6 @@ export default function App() {
     };
   }, [activeWsId, activeConvId, showToast]);
 
-  // 5. Real-time WebSocket subscription per active tenant workspace
   useEffect(() => {
     if (!session || !activeWsId) return;
     const disconnect = connectWorkspaceWs(activeWsId, (ev: RealtimeEvent) => {
@@ -159,7 +162,7 @@ export default function App() {
 
       if (ev.type === 'sync:started') {
         setSyncingIds((prev) => new Set(prev).add(ev.accountId));
-      } else if (ev.type === 'sync:completed') {
+      } else if (ev.type === 'sync:completed' || ev.type === 'sync:error') {
         setSyncingIds((prev) => {
           const next = new Set(prev);
           next.delete(ev.accountId);
@@ -167,13 +170,6 @@ export default function App() {
         });
         void loadWorkspaceData(activeWsId);
         void loadWorkspaces();
-      } else if (ev.type === 'sync:error') {
-        setSyncingIds((prev) => {
-          const next = new Set(prev);
-          next.delete(ev.accountId);
-          return next;
-        });
-        void loadWorkspaceData(activeWsId);
       } else if (ev.type === 'message:created') {
         if (ev.conversationId === activeConvRef.current) {
           setActiveMessages((prev) =>
@@ -195,12 +191,13 @@ export default function App() {
       let totalNew = 0;
       for (const ch of channels) {
         if (ch.status === 'paused') continue;
+        if (ch.channel_type !== 'email' && ch.channel_type !== 'telegram') continue;
         const res = await api.syncChannel(activeWsId, ch.id);
         totalNew += res.newMessages;
       }
       await loadWorkspaceData(activeWsId);
       await loadWorkspaces();
-      showToast(totalNew > 0 ? `同步完成，共拉取 ${totalNew} 条新邮件` : '全部邮箱已是最新');
+      showToast(totalNew > 0 ? `同步完成，新增 ${totalNew} 条消息` : '全部渠道已是最新');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '同步失败');
     } finally {
@@ -243,6 +240,7 @@ export default function App() {
         channelCount={channels.length}
         onSelectWorkspace={(wsId) => {
           setActiveWsId(wsId);
+          setChannelTypeFilter('all');
           setAccountFilter('all');
           setSearchQuery('');
           setActiveConvId(null);
@@ -265,9 +263,11 @@ export default function App() {
               activeMessages={activeMessages}
               loadingMessages={loadingMessages}
               syncingAll={syncingAll || syncingIds.size > 0}
+              channelTypeFilter={channelTypeFilter}
               accountFilter={accountFilter}
               searchQuery={searchQuery}
               onSelectConversation={setActiveConvId}
+              onChangeChannelTypeFilter={setChannelTypeFilter}
               onChangeAccountFilter={setAccountFilter}
               onChangeSearch={setSearchQuery}
               onSyncAll={handleSyncAll}
