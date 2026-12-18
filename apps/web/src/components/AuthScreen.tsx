@@ -63,7 +63,7 @@ export function AuthScreen() {
           <div className="flex items-center gap-2 mb-3">
             <span className="w-2.5 h-2.5 rounded-full bg-[#111111]" />
             <span className="text-[14px] font-semibold tracking-tight text-[#111111]">
-              WorkAI Nexus
+              Unibox
             </span>
           </div>
           <h1 className="text-[20px] font-semibold tracking-tight text-[#111111] m-0">

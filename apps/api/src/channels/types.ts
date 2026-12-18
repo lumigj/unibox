@@ -1,4 +1,4 @@
-import type { AttachmentMeta, ChannelType } from '@workai/shared';
+import type { AttachmentMeta, ChannelType } from '@unibox/shared';
 
 export interface UnifiedSyncedMessage {
   externalMessageId: string;

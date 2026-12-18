@@ -18,7 +18,7 @@ import {
   type ChannelType,
   type ConnectEmailPayload,
   type EmailProviderPreset
-} from '@workai/shared';
+} from '@unibox/shared';
 import { api, API_BASE } from '../lib/api.ts';
 import { ChannelIcon } from './ChannelIcon.tsx';
 
@@ -65,7 +65,7 @@ function formatRelTime(iso: string | null): string {
 }
 
 function randomVerifyToken(): string {
-  return `wn_verify_${Math.random().toString(36).slice(2, 12)}`;
+  return `ub_verify_${Math.random().toString(36).slice(2, 12)}`;
 }
 
 export function ChannelsView({

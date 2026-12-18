@@ -1,4 +1,4 @@
-import type { AttachmentMeta } from '@workai/shared';
+import type { AttachmentMeta } from '@unibox/shared';
 
 export interface MetaSocialInboundItem {
   externalMessageId: string;

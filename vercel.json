@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "npm ci",
-  "buildCommand": "npm run build -w @workai/shared && npm run build -w @workai/web",
+  "buildCommand": "npm run build -w @unibox/shared && npm run build -w @unibox/web",
   "outputDirectory": "apps/web/dist",
   "rewrites": [
     {

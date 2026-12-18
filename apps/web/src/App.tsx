@@ -6,7 +6,7 @@ import type {
   MessageDTO,
   RealtimeEvent,
   WorkspaceDTO
-} from '@workai/shared';
+} from '@unibox/shared';
 import { supabase } from './lib/supabase.ts';
 import { api, connectWorkspaceWs } from './lib/api.ts';
 import { AuthScreen } from './components/AuthScreen.tsx';
@@ -208,7 +208,7 @@ function AuthenticatedApp() {
   if (!authReady) {
     return (
       <div className="h-full flex items-center justify-center bg-[#FAF9F6] text-[13px] text-[#666666]">
-        正在加载 WorkAI Nexus...
+        正在加载 Unibox...
       </div>
     );
   }

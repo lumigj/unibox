@@ -1,4 +1,4 @@
-# WorkAI Nexus
+# Unibox
 
 多租户全渠道客服与统一收件箱 SaaS（支持用户登录、多租户空间隔离、Email IMAP/SMTP、Telegram Bot、WhatsApp Cloud API、Facebook Messenger、Instagram DM 与 Website Live Chat）。
 
@@ -20,7 +20,7 @@ git push origin main
 | `SUPABASE_PUBLISHABLE_KEY` | Supabase Publishable Key (`sb_publishable_...`) |
 | `SUPABASE_SECRET_KEY` | Supabase Service Role / Secret Key（用于 24/7 后台邮件/Telegram 轮询及公网 Webhook 写入） |
 | `APP_ENCRYPTION_KEY` | 64 位十六进制密钥（32 字节），用于 AES-256-GCM 加密渠道凭证 |
-| `WEB_ORIGIN` | 前端线上域名，如 `https://app.workainexus.com` |
+| `WEB_ORIGIN` | 前端线上域名，如 `https://app.unibox.app` |
 | `SYNC_POLL_INTERVAL_MS` | 邮件轮询间隔，默认 `30000` |
 
 ### 2. Vercel（前端 `apps/web`）
@@ -28,7 +28,7 @@ git push origin main
 |---|---|
 | `VITE_SUPABASE_URL` | `https://duzpikwgylgoofzlqppw.supabase.co` |
 | `VITE_SUPABASE_PUBLISHABLE_KEY` | Supabase Publishable Key (`sb_publishable_...`) |
-| `VITE_API_URL` | Railway 后端公网域名，如 `https://workai-nexus-api.up.railway.app` |
+| `VITE_API_URL` | Railway 后端公网域名，如 `https://unibox-api.up.railway.app` |
 
 ### 3. GitHub Repository Secrets（自动同步 Supabase 迁移）
 | Secret 名 | 说明 |
@@ -40,7 +40,7 @@ git push origin main
 ## 本地开发
 ```bash
 npm install
-npm run build -w @workai/shared
+npm run build -w @unibox/shared
 npm run dev
 ```
 - 前端：`http://localhost:5173`

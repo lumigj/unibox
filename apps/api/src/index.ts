@@ -35,7 +35,7 @@ await app.register(websocket);
 
 app.get('/api/health', async () => ({
   ok: true,
-  service: 'workai-nexus-api',
+  service: 'unibox-api',
   time: new Date().toISOString()
 }));
 

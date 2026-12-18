@@ -1,5 +1,5 @@
 import { Globe, Instagram, Mail, MessageCircle, MessagesSquare, Send } from 'lucide-react';
-import type { ChannelType } from '@workai/shared';
+import type { ChannelType } from '@unibox/shared';
 
 interface Props {
   type: ChannelType;

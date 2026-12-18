@@ -16,7 +16,7 @@ interface Props {
 
 export function WidgetDemoPage({ accountId }: Props) {
   const [visitorId] = useState(() => {
-    const key = `workai_widget_vid_${accountId}`;
+    const key = `unibox_widget_vid_${accountId}`;
     const existing = localStorage.getItem(key);
     if (existing) return existing;
     const next = `vis_${Math.random().toString(36).slice(2, 10)}`;
@@ -110,7 +110,7 @@ export function WidgetDemoPage({ accountId }: Props) {
             <div className="text-[14px] font-semibold truncate">
               {config?.displayName || '官网在线客服实测页'}
             </div>
-            <div className="text-[11px] opacity-80">实时连通 WorkAI Nexus 统一收件箱</div>
+            <div className="text-[11px] opacity-80">实时连通 Unibox 统一收件箱</div>
           </div>
         </div>
 

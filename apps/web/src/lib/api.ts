@@ -10,7 +10,7 @@ import type {
   MessageDTO,
   RealtimeEvent,
   WorkspaceDTO
-} from '@workai/shared';
+} from '@unibox/shared';
 import { supabase } from './supabase.ts';
 
 export const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) || '').replace(/\/+$/, '');

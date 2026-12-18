@@ -1,7 +1,7 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type AddressObject } from 'mailparser';
 import nodemailer from 'nodemailer';
-import type { AttachmentMeta } from '@workai/shared';
+import type { AttachmentMeta } from '@unibox/shared';
 import type {
   ChannelAdapter,
   OutboundSendPayload,

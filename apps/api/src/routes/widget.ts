@@ -70,7 +70,7 @@ export async function registerWidgetRoutes(app: FastifyInstance) {
       const ctx = await resolvePublicAccountContext(req.params.accountId);
       if (!ctx || ctx.account.channel_type !== 'webchat') {
         return reply.code(404).send({
-          error: '挂件暂未在线，请先在另一标签页保持 WorkAI Nexus 登录打开'
+          error: '挂件暂未在线，请先在另一标签页保持 Unibox 登录打开'
         });
       }
 

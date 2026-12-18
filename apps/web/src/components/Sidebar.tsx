@@ -9,7 +9,7 @@ import {
   PanelLeftOpen,
   Plus
 } from 'lucide-react';
-import type { WorkspaceDTO } from '@workai/shared';
+import type { WorkspaceDTO } from '@unibox/shared';
 
 interface Props {
   workspaces: WorkspaceDTO[];

@@ -1,6 +1,6 @@
 -- =====================================================================
--- WorkAI Nexus: Multi-Tenant Omnichannel Inbox Schema + Strict RLS
--- Deployed to Supabase project: workai-nexus (ap-southeast-1)
+-- Unibox: Multi-Tenant Omnichannel Inbox Schema + Strict RLS
+-- Deployed to Supabase project: unibox (ap-southeast-1)
 -- =====================================================================
 
 create schema if not exists private;

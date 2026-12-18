@@ -1,4 +1,4 @@
-# Multi-stage production build for WorkAI Nexus API (Monorepo: @workai/shared + @workai/api)
+# Multi-stage production build for Unibox API (Monorepo: @unibox/shared + @unibox/api)
 FROM node:24-alpine AS builder
 WORKDIR /app
 
@@ -8,13 +8,13 @@ COPY packages/shared/package.json ./packages/shared/
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 
-RUN npm ci --workspace=@workai/shared --workspace=@workai/api --include-workspace-root
+RUN npm ci --workspace=@unibox/shared --workspace=@unibox/api --include-workspace-root
 
 # Copy source and build shared + api
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 
-RUN npm run build -w @workai/shared && npm run build -w @workai/api
+RUN npm run build -w @unibox/shared && npm run build -w @unibox/api
 
 # Slim production runtime image
 FROM node:24-alpine AS runner
@@ -26,7 +26,7 @@ COPY packages/shared/package.json ./packages/shared/
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 
-RUN npm ci --omit=dev --workspace=@workai/shared --workspace=@workai/api --include-workspace-root
+RUN npm ci --omit=dev --workspace=@unibox/shared --workspace=@unibox/api --include-workspace-root
 
 COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
 COPY --from=builder /app/apps/api/dist ./apps/api/dist

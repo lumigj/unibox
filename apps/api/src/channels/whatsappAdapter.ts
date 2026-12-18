@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { AttachmentMeta } from '@workai/shared';
+import type { AttachmentMeta } from '@unibox/shared';
 
 export interface WhatsAppInboundItem {
   externalMessageId: string;

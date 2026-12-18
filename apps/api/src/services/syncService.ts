@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { AttachmentMeta, ChannelType, MessageDTO } from '@workai/shared';
+import type { AttachmentMeta, ChannelType, MessageDTO } from '@unibox/shared';
 import { decryptJson } from '../crypto.js';
 import {
   emailAdapter,

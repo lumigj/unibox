@@ -12,7 +12,7 @@ import {
   type ChannelType,
   type ConversationDTO,
   type MessageDTO
-} from '@workai/shared';
+} from '@unibox/shared';
 import { api } from '../lib/api.ts';
 import { ChannelIcon } from './ChannelIcon.tsx';
 

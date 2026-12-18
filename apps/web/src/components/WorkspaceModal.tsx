@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
-import type { WorkspaceDTO } from '@workai/shared';
+import type { WorkspaceDTO } from '@unibox/shared';
 import { api } from '../lib/api.ts';
 
 const COLORS = ['#111111', '#2F6A5E', '#FF5600', '#1D4ED8', '#7C3AED', '#B45309'];

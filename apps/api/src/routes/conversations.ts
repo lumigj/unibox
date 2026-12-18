@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { MessageDTO } from '@workai/shared';
+import type { MessageDTO } from '@unibox/shared';
 import { emailAdapter } from '../channels/emailAdapter.js';
 import { telegramAdapter } from '../channels/telegramAdapter.js';
 import { whatsappAdapter } from '../channels/whatsappAdapter.js';

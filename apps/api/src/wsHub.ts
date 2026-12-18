@@ -1,5 +1,5 @@
 import type { WebSocket } from 'ws';
-import type { RealtimeEvent } from '@workai/shared';
+import type { RealtimeEvent } from '@unibox/shared';
 
 interface ConnectedClient {
   socket: WebSocket;
