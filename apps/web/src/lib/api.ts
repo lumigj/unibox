@@ -13,7 +13,7 @@ import type {
 } from '@workai/shared';
 import { supabase } from './supabase.ts';
 
-export const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) || '';
+export const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) || '').replace(/\/+$/, '');
 
 async function getAccessToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();

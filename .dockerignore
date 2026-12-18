@@ -1,0 +1,14 @@
+node_modules
+.git
+.github
+apps/web/src
+apps/web/dist
+apps/web/public
+apps/api/dist
+packages/shared/dist
+.env
+.env.*
+apps/api/.env
+apps/web/.env
+*.log
+*.tsbuildinfo
