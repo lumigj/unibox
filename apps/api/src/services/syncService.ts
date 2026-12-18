@@ -12,6 +12,14 @@ import type { UnifiedSyncedMessage } from '../channels/types.js';
 import { createAdminClient, createUserClient } from '../supabase.js';
 import { wsHub } from '../wsHub.js';
 import { env } from '../env.js';
+import {
+  enrichSingleMessageSignedUrls,
+  uploadAttachmentBuffer
+} from './storageService.js';
+import {
+  runInboundAutomation,
+  runPeriodicHousekeeping
+} from './automationService.js';
 
 export interface ChannelAccountDbRow {
   id: string;
@@ -70,11 +78,6 @@ export function getDecryptedSecret<T = Record<string, unknown>>(row: ChannelAcco
   return decryptJson<T>(row.credentials_enc);
 }
 
-/**
- * Resolves a Supabase client + account row for public unauthenticated endpoints
- * (Meta webhooks & WebChat visitor widget). Uses SUPABASE_SECRET_KEY in production
- * or falls back to an online workspace session JWT during local development.
- */
 export async function resolvePublicAccountContext(accountId: string): Promise<{
   supabase: SupabaseClient;
   account: ChannelAccountDbRow;
@@ -102,7 +105,7 @@ export async function resolvePublicAccountContext(accountId: string): Promise<{
   return null;
 }
 
-function makeEmailThreadKey(counterpartyEmail: string, normalizedSubject: string): string {
+export function makeEmailThreadKey(counterpartyEmail: string, normalizedSubject: string): string {
   return crypto
     .createHash('sha256')
     .update(`${counterpartyEmail.toLowerCase()}::${normalizedSubject.toLowerCase()}`)
@@ -110,7 +113,7 @@ function makeEmailThreadKey(counterpartyEmail: string, normalizedSubject: string
     .slice(0, 32);
 }
 
-async function resolveOrCreateContact(params: {
+export async function resolveOrCreateContact(params: {
   supabase: SupabaseClient;
   workspaceId: string;
   channelType: ChannelType;
@@ -181,18 +184,27 @@ async function resolveOrCreateContact(params: {
 }
 
 /**
- * Shared ingestion pipeline for non-email channels (Telegram, WhatsApp, Messenger, Instagram, WebChat).
+ * Shared ingestion pipeline for non-email channels (Telegram, WhatsApp, Messenger, Instagram, LINE, WebChat).
  */
 export async function ingestChannelMessages(params: {
   supabase: SupabaseClient;
   account: ChannelAccountDbRow;
   items: GenericInboundItem[];
   broadcastRealtime?: boolean;
+  skipAutomation?: boolean;
 }): Promise<{ newMessages: number; conversationIds: string[] }> {
-  const { supabase, account, items, broadcastRealtime = true } = params;
+  const { supabase, account, items, broadcastRealtime = true, skipAutomation = false } = params;
   const workspaceId = account.workspace_id;
   let newMessages = 0;
-  const touched = new Map<string, { lastAt: string; preview: string; addedInbound: number }>();
+  const touched = new Map<
+    string,
+    {
+      lastAt: string;
+      preview: string;
+      addedInbound: number;
+      firstInboundAt?: string;
+    }
+  >();
 
   for (const item of items) {
     const contactId = await resolveOrCreateContact({
@@ -208,14 +220,17 @@ export async function ingestChannelMessages(params: {
 
     const { data: existingConv } = await supabase
       .from('conversations')
-      .select('id')
+      .select('id, status, first_inbound_at')
       .eq('workspace_id', workspaceId)
       .eq('channel_account_id', account.id)
       .eq('external_thread_key', item.externalThreadKey)
       .maybeSingle();
 
     let conversationId = existingConv?.id as string | undefined;
+    let isNewConversation = false;
+
     if (!conversationId) {
+      isNewConversation = true;
       const preview = item.bodyText.replace(/\s+/g, ' ').slice(0, 160);
       const { data: createdConv, error: convErr } = await supabase
         .from('conversations')
@@ -228,6 +243,7 @@ export async function ingestChannelMessages(params: {
           external_thread_key: item.externalThreadKey,
           status: 'open',
           unread_count: 0,
+          first_inbound_at: item.direction === 'inbound' ? item.sentAt : null,
           last_message_preview: preview,
           last_message_at: item.sentAt
         })
@@ -247,6 +263,7 @@ export async function ingestChannelMessages(params: {
           channel_account_id: account.id,
           conversation_id: conversationId,
           direction: item.direction,
+          is_internal: false,
           sender_name: item.senderName || (item.direction === 'outbound' ? account.display_name : item.contactName),
           sender_address: item.senderAddress || (item.direction === 'outbound' ? account.account_address : item.contactHandle),
           recipient_address: item.recipientAddress || (item.direction === 'outbound' ? item.contactHandle : account.account_address),
@@ -266,7 +283,8 @@ export async function ingestChannelMessages(params: {
     }
 
     if (insertedRows && insertedRows.length > 0) {
-      const saved = insertedRows[0] as MessageDTO;
+      const savedRaw = insertedRows[0] as MessageDTO;
+      const saved = await enrichSingleMessageSignedUrls(supabase, savedRaw);
       newMessages++;
       const preview = item.bodyText.replace(/\s+/g, ' ').slice(0, 160);
       const prev = touched.get(conversationId);
@@ -275,7 +293,8 @@ export async function ingestChannelMessages(params: {
         touched.set(conversationId, {
           lastAt: item.sentAt,
           preview,
-          addedInbound: (prev?.addedInbound ?? 0) + addIn
+          addedInbound: (prev?.addedInbound ?? 0) + addIn,
+          firstInboundAt: prev?.firstInboundAt || (item.direction === 'inbound' ? item.sentAt : undefined)
         });
       } else {
         prev.addedInbound += addIn;
@@ -289,28 +308,54 @@ export async function ingestChannelMessages(params: {
           message: saved
         });
       }
+
+      if (!skipAutomation && item.direction === 'inbound') {
+        await runInboundAutomation({
+          supabase,
+          account,
+          conversationId,
+          externalThreadKey: item.externalThreadKey,
+          contactId,
+          contactName: item.contactName,
+          contactHandle: item.contactHandle,
+          contactEmail: item.email,
+          subject: item.subject || '',
+          bodyText: item.bodyText,
+          isNewConversation
+        });
+      }
     }
   }
 
   for (const [convId, info] of touched.entries()) {
     const { data: cur } = await supabase
       .from('conversations')
-      .select('last_message_at, unread_count')
+      .select('last_message_at, unread_count, status, first_inbound_at')
       .eq('id', convId)
       .maybeSingle();
 
     const curLastTime = cur?.last_message_at ? new Date(cur.last_message_at as string).getTime() : 0;
     const incomingTime = new Date(info.lastAt).getTime();
 
-    await supabase
-      .from('conversations')
-      .update({
-        last_message_at: incomingTime >= curLastTime ? info.lastAt : (cur?.last_message_at as string),
-        last_message_preview: incomingTime >= curLastTime ? info.preview : undefined,
-        unread_count: Number(cur?.unread_count ?? 0) + info.addedInbound,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', convId);
+    const patch: Record<string, unknown> = {
+      last_message_at: incomingTime >= curLastTime ? info.lastAt : (cur?.last_message_at as string),
+      unread_count: Number(cur?.unread_count ?? 0) + info.addedInbound,
+      updated_at: new Date().toISOString()
+    };
+    if (incomingTime >= curLastTime) {
+      patch.last_message_preview = info.preview;
+    }
+    if (!cur?.first_inbound_at && info.firstInboundAt) {
+      patch.first_inbound_at = info.firstInboundAt;
+    }
+    // Automatically reopen closed/snoozed conversation when customer writes back
+    if (info.addedInbound > 0 && cur?.status !== 'open') {
+      patch.status = 'open';
+      patch.snoozed_until = null;
+      patch.closed_at = null;
+    }
+
+    await supabase.from('conversations').update(patch).eq('id', convId);
 
     wsHub.broadcast(workspaceId, {
       type: 'conversation:updated',
@@ -328,7 +373,7 @@ async function resolveOrCreateEmailConversation(
   accountId: string,
   contactId: string,
   msg: UnifiedSyncedMessage
-): Promise<string> {
+): Promise<{ conversationId: string; isNew: boolean }> {
   const refIds: string[] = [];
   if (msg.inReplyTo) refIds.push(msg.inReplyTo);
   if (msg.referencesHeader) {
@@ -347,7 +392,7 @@ async function resolveOrCreateEmailConversation(
       .limit(1)
       .maybeSingle();
     if (refMsg?.conversation_id) {
-      return refMsg.conversation_id as string;
+      return { conversationId: refMsg.conversation_id as string, isNew: false };
     }
   }
 
@@ -363,7 +408,7 @@ async function resolveOrCreateEmailConversation(
     .maybeSingle();
 
   if (existingConv?.id) {
-    return existingConv.id as string;
+    return { conversationId: existingConv.id as string, isNew: false };
   }
 
   const preview = msg.bodyText.replace(/\s+/g, ' ').slice(0, 160);
@@ -378,6 +423,7 @@ async function resolveOrCreateEmailConversation(
       external_thread_key: threadKey,
       status: 'open',
       unread_count: 0,
+      first_inbound_at: msg.direction === 'inbound' ? msg.sentAt : null,
       last_message_preview: preview,
       last_message_at: msg.sentAt
     })
@@ -387,7 +433,7 @@ async function resolveOrCreateEmailConversation(
   if (convErr || !createdConv) {
     throw new Error(`Failed to create conversation: ${convErr?.message || 'unknown'}`);
   }
-  return createdConv.id as string;
+  return { conversationId: createdConv.id as string, isNew: true };
 }
 
 export async function syncEmailAccount(params: {
@@ -422,10 +468,19 @@ export async function syncEmailAccount(params: {
     let newMessages = 0;
     const touchedConversations = new Map<
       string,
-      { lastAt: string; preview: string; addedInbound: number }
+      { lastAt: string; preview: string; addedInbound: number; firstInboundAt?: string }
     >();
 
     for (const msg of messages) {
+      // Skip re-uploading attachments if message already exists
+      const { data: existingMsg } = await supabase
+        .from('messages')
+        .select('id')
+        .eq('channel_account_id', account.id)
+        .eq('external_message_id', msg.externalMessageId)
+        .maybeSingle();
+      if (existingMsg) continue;
+
       const contactId = await resolveOrCreateContact({
         supabase,
         workspaceId,
@@ -435,13 +490,43 @@ export async function syncEmailAccount(params: {
         displayName: msg.counterpartyName,
         email: msg.counterpartyAddress
       });
-      const conversationId = await resolveOrCreateEmailConversation(
+      const { conversationId, isNew } = await resolveOrCreateEmailConversation(
         supabase,
         workspaceId,
         account.id,
         contactId,
         msg
       );
+
+      // Persist inbound/synced email attachments into Supabase Storage
+      let persistedAttachments: AttachmentMeta[] = msg.attachments;
+      if (msg.rawAttachments && msg.rawAttachments.length > 0) {
+        const uploaded: AttachmentMeta[] = [];
+        for (const rawAtt of msg.rawAttachments) {
+          try {
+            const stored = await uploadAttachmentBuffer({
+              supabase,
+              workspaceId,
+              filename: rawAtt.filename,
+              contentType: rawAtt.contentType,
+              buffer: rawAtt.content
+            });
+            uploaded.push({
+              filename: stored.filename,
+              contentType: stored.contentType,
+              size: stored.size,
+              storagePath: stored.storagePath
+            });
+          } catch {
+            uploaded.push({
+              filename: rawAtt.filename,
+              contentType: rawAtt.contentType,
+              size: rawAtt.size
+            });
+          }
+        }
+        persistedAttachments = uploaded;
+      }
 
       const { data: insertedRows, error: insErr } = await supabase
         .from('messages')
@@ -451,16 +536,18 @@ export async function syncEmailAccount(params: {
             channel_account_id: account.id,
             conversation_id: conversationId,
             direction: msg.direction,
+            is_internal: false,
             sender_name: msg.senderName,
             sender_address: msg.senderAddress,
             recipient_address: msg.recipientAddress,
+            cc_addresses: msg.ccAddresses || [],
             external_message_id: msg.externalMessageId,
             in_reply_to: msg.inReplyTo,
             references_header: msg.referencesHeader,
             subject: msg.subject,
             body_text: msg.bodyText,
             body_html: msg.bodyHtml,
-            attachments: msg.attachments,
+            attachments: persistedAttachments,
             delivery_status: 'delivered',
             sent_at: msg.sentAt
           },
@@ -471,7 +558,7 @@ export async function syncEmailAccount(params: {
       if (insErr) throw new Error(`Failed inserting message: ${insErr.message}`);
 
       if (insertedRows && insertedRows.length > 0) {
-        const saved = insertedRows[0] as MessageDTO;
+        const saved = await enrichSingleMessageSignedUrls(supabase, insertedRows[0] as MessageDTO);
         newMessages++;
         const preview = msg.bodyText.replace(/\s+/g, ' ').slice(0, 160);
         const prev = touchedConversations.get(conversationId);
@@ -480,7 +567,8 @@ export async function syncEmailAccount(params: {
           touchedConversations.set(conversationId, {
             lastAt: msg.sentAt,
             preview,
-            addedInbound: (prev?.addedInbound ?? 0) + addedInbound
+            addedInbound: (prev?.addedInbound ?? 0) + addedInbound,
+            firstInboundAt: prev?.firstInboundAt || (msg.direction === 'inbound' ? msg.sentAt : undefined)
           });
         } else {
           prev.addedInbound += addedInbound;
@@ -493,6 +581,21 @@ export async function syncEmailAccount(params: {
             conversationId,
             message: saved
           });
+          if (msg.direction === 'inbound') {
+            await runInboundAutomation({
+              supabase,
+              account,
+              conversationId,
+              externalThreadKey: makeEmailThreadKey(msg.counterpartyAddress, normalizeEmailSubject(msg.subject)),
+              contactId,
+              contactName: msg.counterpartyName,
+              contactHandle: msg.counterpartyAddress,
+              contactEmail: msg.counterpartyAddress,
+              subject: msg.subject,
+              bodyText: msg.bodyText,
+              isNewConversation: isNew
+            });
+          }
         }
       }
     }
@@ -500,7 +603,7 @@ export async function syncEmailAccount(params: {
     for (const [convId, info] of touchedConversations.entries()) {
       const { data: curConv } = await supabase
         .from('conversations')
-        .select('last_message_at, unread_count')
+        .select('last_message_at, unread_count, status, first_inbound_at')
         .eq('id', convId)
         .maybeSingle();
 
@@ -513,16 +616,23 @@ export async function syncEmailAccount(params: {
         ? Math.min(1, currentUnread + (info.addedInbound > 0 ? 1 : 0))
         : currentUnread + info.addedInbound;
 
-      await supabase
-        .from('conversations')
-        .update({
-          last_message_at:
-            incomingTime >= curLastTime ? info.lastAt : (curConv?.last_message_at as string),
-          last_message_preview: incomingTime >= curLastTime ? info.preview : undefined,
-          unread_count: nextUnread,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', convId);
+      const patch: Record<string, unknown> = {
+        last_message_at:
+          incomingTime >= curLastTime ? info.lastAt : (curConv?.last_message_at as string),
+        unread_count: nextUnread,
+        updated_at: new Date().toISOString()
+      };
+      if (incomingTime >= curLastTime) patch.last_message_preview = info.preview;
+      if (!curConv?.first_inbound_at && info.firstInboundAt) {
+        patch.first_inbound_at = info.firstInboundAt;
+      }
+      if (!isInitialSync && info.addedInbound > 0 && curConv?.status !== 'open') {
+        patch.status = 'open';
+        patch.snoozed_until = null;
+        patch.closed_at = null;
+      }
+
+      await supabase.from('conversations').update(patch).eq('id', convId);
 
       wsHub.broadcast(workspaceId, {
         type: 'conversation:updated',
@@ -596,10 +706,55 @@ export async function syncTelegramAccount(params: {
       account.sync_cursor || {}
     );
 
+    // Download & persist real Telegram photos/documents/voice to Supabase Storage!
+    const enrichedItems: GenericInboundItem[] = [];
+    for (const m of messages) {
+      let persistedAttachments: AttachmentMeta[] = m.attachments;
+      if (m.mediaRefs && m.mediaRefs.length > 0) {
+        const uploaded: AttachmentMeta[] = [];
+        for (const ref of m.mediaRefs) {
+          const buf = await telegramAdapter.downloadFile(botToken, ref.fileId);
+          if (buf) {
+            try {
+              const stored = await uploadAttachmentBuffer({
+                supabase,
+                workspaceId,
+                filename: ref.filename,
+                contentType: ref.contentType,
+                buffer: buf
+              });
+              uploaded.push({
+                filename: stored.filename,
+                contentType: stored.contentType,
+                size: stored.size,
+                storagePath: stored.storagePath
+              });
+              continue;
+            } catch {
+              // fallback to metadata only
+            }
+          }
+          uploaded.push({ filename: ref.filename, contentType: ref.contentType, size: ref.size });
+        }
+        persistedAttachments = uploaded;
+      }
+      enrichedItems.push({
+        externalMessageId: m.externalMessageId,
+        externalThreadKey: m.externalThreadKey,
+        externalContactId: m.externalContactId,
+        contactHandle: m.contactHandle,
+        contactName: m.contactName,
+        direction: m.direction,
+        bodyText: m.bodyText,
+        attachments: persistedAttachments,
+        sentAt: m.sentAt
+      });
+    }
+
     const { newMessages } = await ingestChannelMessages({
       supabase,
       account,
-      items: messages,
+      items: enrichedItems,
       broadcastRealtime: true
     });
 
@@ -654,10 +809,14 @@ export async function syncTelegramAccount(params: {
 export function startBackgroundSyncLoop(log: { info: (msg: string) => void; warn: (msg: string) => void }) {
   const adminClient = createAdminClient();
 
-  // 1. Email poller (every 30s)
+  // 1. Email poller + SLA/Snooze housekeeping (every 30s)
   const emailTimer = setInterval(async () => {
     try {
       if (adminClient) {
+        await runPeriodicHousekeeping(adminClient).catch((e) => {
+          log.warn(`[housekeeping] failed: ${e instanceof Error ? e.message : String(e)}`);
+        });
+
         const { data: accounts } = await adminClient
           .from('channel_accounts')
           .select('*')
@@ -674,6 +833,7 @@ export function startBackgroundSyncLoop(log: { info: (msg: string) => void; warn
 
       for (const [workspaceId, jwt] of wsHub.getActiveWorkspaceTokens().entries()) {
         const client = createUserClient(jwt);
+        await runPeriodicHousekeeping(client).catch(() => {});
         const { data: accounts } = await client
           .from('channel_accounts')
           .select('*')
@@ -692,7 +852,7 @@ export function startBackgroundSyncLoop(log: { info: (msg: string) => void; warn
     }
   }, env.SYNC_POLL_INTERVAL_MS);
 
-  // 2. Fast Telegram Bot poller (every 4s for snappy real-time chat!)
+  // 2. Fast Telegram Bot poller (every 4s)
   const tgTimer = setInterval(async () => {
     try {
       if (adminClient) {
@@ -730,7 +890,7 @@ export function startBackgroundSyncLoop(log: { info: (msg: string) => void; warn
     }
   }, 4000);
 
-  log.info(`[sync] background pollers started (email=${env.SYNC_POLL_INTERVAL_MS}ms, telegram=4000ms)`);
+  log.info(`[sync] background pollers + SLA/snooze housekeeping started (email=${env.SYNC_POLL_INTERVAL_MS}ms, telegram=4000ms)`);
   return () => {
     clearInterval(emailTimer);
     clearInterval(tgTimer);

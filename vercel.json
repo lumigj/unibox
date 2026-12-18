@@ -3,9 +3,18 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build -w @unibox/shared && npm run build -w @unibox/web",
   "outputDirectory": "apps/web/dist",
+  "headers": [
+    {
+      "source": "/widget.js",
+      "headers": [
+        { "key": "Access-Control-Allow-Origin", "value": "*" },
+        { "key": "Cache-Control", "value": "public, max-age=300" }
+      ]
+    }
+  ],
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!assets/|widget\\.js).*)",
       "destination": "/index.html"
     }
   ]

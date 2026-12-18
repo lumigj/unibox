@@ -6,6 +6,13 @@ export interface TelegramBotInfo {
   firstName: string;
 }
 
+export interface TelegramMediaRef {
+  fileId: string;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
 export interface TelegramInboundItem {
   externalMessageId: string;
   externalThreadKey: string;
@@ -15,6 +22,7 @@ export interface TelegramInboundItem {
   direction: 'inbound';
   bodyText: string;
   attachments: AttachmentMeta[];
+  mediaRefs: TelegramMediaRef[];
   sentAt: string;
 }
 
@@ -51,9 +59,9 @@ interface TgMessage {
   text?: string;
   caption?: string;
   photo?: Array<{ file_id: string; file_size?: number }>;
-  document?: { file_name?: string; mime_type?: string; file_size?: number };
-  voice?: { duration?: number; mime_type?: string; file_size?: number };
-  audio?: { file_name?: string; mime_type?: string; file_size?: number };
+  document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
+  voice?: { file_id: string; duration?: number; mime_type?: string; file_size?: number };
+  audio?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
   sticker?: { emoji?: string };
 }
 
@@ -90,6 +98,24 @@ export const telegramAdapter = {
     await tgCall<boolean>(botToken, 'deleteWebhook', { drop_pending_updates: false });
   },
 
+  async downloadFile(botToken: string, fileId: string): Promise<Buffer | null> {
+    try {
+      const fileInfo = await tgCall<{ file_path?: string; file_size?: number }>(botToken, 'getFile', {
+        file_id: fileId
+      });
+      if (!fileInfo.file_path) return null;
+      if (fileInfo.file_size && fileInfo.file_size > 15 * 1024 * 1024) return null;
+
+      const fileUrl = `https://api.telegram.org/file/bot${encodeURIComponent(botToken.trim())}/${fileInfo.file_path}`;
+      const res = await fetch(fileUrl, { signal: AbortSignal.timeout(20000) });
+      if (!res.ok) return null;
+      const ab = await res.arrayBuffer();
+      return Buffer.from(ab);
+    } catch {
+      return null;
+    }
+  },
+
   async fetchUpdates(
     botToken: string,
     rawCursor: Record<string, unknown>
@@ -109,7 +135,6 @@ export const telegramAdapter = {
       updates = await tgCall<TgUpdate[]>(botToken, 'getUpdates', params);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      // If a webhook was set elsewhere, deleteWebhook once and retry polling
       if (/webhook is active|can't use getUpdates/i.test(msg)) {
         await this.clearWebhook(botToken);
         updates = await tgCall<TgUpdate[]>(botToken, 'getUpdates', params);
@@ -135,37 +160,46 @@ export const telegramAdapter = {
       const handle = username ? `@${username}` : `tg:${chatId}`;
 
       const attachments: AttachmentMeta[] = [];
+      const mediaRefs: TelegramMediaRef[] = [];
       let bodyText = (m.text || m.caption || '').trim();
 
       if (m.document) {
-        attachments.push({
+        const meta = {
           filename: m.document.file_name || 'document',
           contentType: m.document.mime_type || 'application/octet-stream',
           size: m.document.file_size || 0
-        });
-        if (!bodyText) bodyText = `[文件] ${m.document.file_name || '附件'}`;
+        };
+        attachments.push(meta);
+        if (m.document.file_id) mediaRefs.push({ fileId: m.document.file_id, ...meta });
+        if (!bodyText) bodyText = `[文件] ${meta.filename}`;
       } else if (m.photo && m.photo.length > 0) {
         const largest = m.photo[m.photo.length - 1];
-        attachments.push({
-          filename: 'photo.jpg',
+        const meta = {
+          filename: `photo_${m.message_id}.jpg`,
           contentType: 'image/jpeg',
           size: largest.file_size || 0
-        });
+        };
+        attachments.push(meta);
+        if (largest.file_id) mediaRefs.push({ fileId: largest.file_id, ...meta });
         if (!bodyText) bodyText = '[图片]';
       } else if (m.voice) {
-        attachments.push({
+        const meta = {
           filename: `voice_${m.voice.duration || 0}s.ogg`,
           contentType: m.voice.mime_type || 'audio/ogg',
           size: m.voice.file_size || 0
-        });
+        };
+        attachments.push(meta);
+        if (m.voice.file_id) mediaRefs.push({ fileId: m.voice.file_id, ...meta });
         if (!bodyText) bodyText = `[语音消息 ${m.voice.duration || 0}s]`;
       } else if (m.audio) {
-        attachments.push({
+        const meta = {
           filename: m.audio.file_name || 'audio.mp3',
           contentType: m.audio.mime_type || 'audio/mpeg',
           size: m.audio.file_size || 0
-        });
-        if (!bodyText) bodyText = `[音频] ${m.audio.file_name || ''}`.trim();
+        };
+        attachments.push(meta);
+        if (m.audio.file_id) mediaRefs.push({ fileId: m.audio.file_id, ...meta });
+        if (!bodyText) bodyText = `[音频] ${meta.filename}`.trim();
       } else if (m.sticker) {
         if (!bodyText) bodyText = `[贴纸] ${m.sticker.emoji || ''}`.trim();
       }
@@ -181,6 +215,7 @@ export const telegramAdapter = {
         direction: 'inbound',
         bodyText,
         attachments,
+        mediaRefs,
         sentAt: new Date((m.date || Math.floor(Date.now() / 1000)) * 1000).toISOString()
       });
     }
@@ -203,6 +238,39 @@ export const telegramAdapter = {
     return {
       externalMessageId: `tg:${chatId}:${sent.message_id}`,
       sentAt: new Date((sent.date || Math.floor(Date.now() / 1000)) * 1000).toISOString()
+    };
+  },
+
+  async sendOutboundAttachment(
+    botToken: string,
+    chatId: string,
+    caption: string,
+    file: { filename: string; contentType: string; buffer: Buffer }
+  ): Promise<{ externalMessageId: string; sentAt: string }> {
+    const isPhoto = /^image\/(jpeg|jpg|png|webp)$/i.test(file.contentType);
+    const method = isPhoto ? 'sendPhoto' : 'sendDocument';
+    const fieldName = isPhoto ? 'photo' : 'document';
+
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    if (caption.trim()) {
+      form.append('caption', caption.trim().slice(0, 1000));
+    }
+    form.append(fieldName, new Blob([new Uint8Array(file.buffer)], { type: file.contentType }), file.filename);
+
+    const url = `https://api.telegram.org/bot${encodeURIComponent(botToken.trim())}/${method}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(25000)
+    });
+    const data = (await res.json()) as TgApiResp<{ message_id: number; date: number }>;
+    if (!res.ok || !data.ok || !data.result) {
+      throw new Error(data.description || `Telegram 附件发送失败 (${res.status})`);
+    }
+    return {
+      externalMessageId: `tg:${chatId}:${data.result.message_id}`,
+      sentAt: new Date((data.result.date || Math.floor(Date.now() / 1000)) * 1000).toISOString()
     };
   }
 };

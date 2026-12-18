@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@fastify/cors": "10.1.0",
+    "@fastify/multipart": "^10.1.10",
     "@fastify/websocket": "11.1.0",
     "@supabase/supabase-js": "2.49.4",
     "@unibox/shared": "0.1.0",

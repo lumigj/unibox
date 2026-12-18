@@ -4,6 +4,7 @@ export type ChannelType =
   | 'whatsapp'
   | 'messenger'
   | 'instagram'
+  | 'line'
   | 'webchat';
 
 export interface ChannelTypeMeta {
@@ -19,14 +20,14 @@ export const CHANNEL_CATALOG: Record<ChannelType, ChannelTypeMeta> = {
     type: 'email',
     label: 'Email (IMAP / SMTP)',
     shortLabel: 'Email',
-    description: '支持 Gmail、Outlook、腾讯/阿里企业邮与自定义邮箱双向同步回信',
+    description: '支持 Gmail、Outlook、腾讯/阿里企业邮与自定义邮箱双向同步、HTML 渲染与附件收发',
     mode: 'polling'
   },
   telegram: {
     type: 'telegram',
     label: 'Telegram Bot',
     shortLabel: 'Telegram',
-    description: '通过 @BotFather Token 接入，支持本地实时 Long Polling 双向收发',
+    description: '通过 @BotFather Token 接入，支持实时 Long Polling 文本与图片/文件双向收发',
     mode: 'polling'
   },
   whatsapp: {
@@ -50,11 +51,18 @@ export const CHANNEL_CATALOG: Record<ChannelType, ChannelTypeMeta> = {
     description: '接入 Instagram 专业账号私信，实时同步并支持收件箱统一回复',
     mode: 'webhook'
   },
+  line: {
+    type: 'line',
+    label: 'LINE Official Account',
+    shortLabel: 'LINE',
+    description: '接入 LINE Messaging API，支持 X-Line-Signature 验签与 Push API 双向收发',
+    mode: 'webhook'
+  },
   webchat: {
     type: 'webchat',
     label: 'Website Live Chat',
     shortLabel: 'WebChat',
-    description: '自有网页在线客服挂件，一行脚本嵌入官网并自带访客实测页',
+    description: '自有网页在线客服挂件，一行 <script> 嵌入官网，支持离线留资与文件上传',
     mode: 'widget'
   }
 };
@@ -160,6 +168,27 @@ export interface WorkspaceDTO {
   unread_count?: number;
 }
 
+export interface WorkspaceMemberDTO {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  role: 'owner' | 'admin' | 'agent' | 'member';
+  email: string;
+  full_name: string;
+  created_at: string;
+}
+
+export interface WorkspaceInviteDTO {
+  id: string;
+  workspace_id: string;
+  email: string;
+  role: 'admin' | 'agent' | 'member';
+  token: string;
+  expires_at: string;
+  accepted_at: string | null;
+  created_at: string;
+}
+
 export interface ChannelAccountDTO {
   id: string;
   workspace_id: string;
@@ -187,6 +216,7 @@ export interface ConnectEmailPayload {
   smtpPort: number;
   smtpSecure: boolean;
   initialSyncLimit?: number;
+  emailSignature?: string;
 }
 
 export interface ConnectTelegramPayload {
@@ -216,11 +246,37 @@ export interface ConnectMetaSocialPayload {
   skipVerify?: boolean;
 }
 
+export interface ConnectLinePayload {
+  display_name: string;
+  channelAccessToken: string;
+  channelSecret: string;
+  basicId?: string;
+  skipVerify?: boolean;
+}
+
 export interface ConnectWebchatPayload {
   display_name: string;
   allowedDomain?: string;
   welcomeMessage?: string;
   accentColor?: string;
+  position?: 'right' | 'left';
+}
+
+export interface TagDTO {
+  id: string;
+  workspace_id: string;
+  name: string;
+  color: string;
+  created_at: string;
+}
+
+export interface ContactIdentityDTO {
+  id: string;
+  contact_id: string;
+  channel_type: ChannelType;
+  external_id: string;
+  handle: string;
+  created_at: string;
 }
 
 export interface ContactDTO {
@@ -231,7 +287,19 @@ export interface ContactDTO {
   phone: string | null;
   company: string;
   notes: string;
+  custom_fields?: Record<string, string>;
+  tags?: TagDTO[];
+  identities?: ContactIdentityDTO[];
+  conversation_count?: number;
   created_at: string;
+}
+
+export type ConversationPriority = 'low' | 'normal' | 'high' | 'urgent';
+
+export interface AssigneeMiniDTO {
+  id: string;
+  email: string;
+  full_name: string;
 }
 
 export interface ConversationDTO {
@@ -242,10 +310,19 @@ export interface ConversationDTO {
   channel_type: ChannelType;
   subject: string;
   status: 'open' | 'snoozed' | 'closed';
+  priority: ConversationPriority;
+  assignee_id: string | null;
+  assignee?: AssigneeMiniDTO | null;
+  snoozed_until: string | null;
+  first_inbound_at: string | null;
+  first_response_at: string | null;
+  sla_breached_at: string | null;
+  closed_at: string | null;
   ai_enabled: boolean;
   unread_count: number;
   last_message_preview: string;
   last_message_at: string;
+  tags?: TagDTO[];
   contact?: ContactDTO;
   channel_account?: Pick<
     ChannelAccountDTO,
@@ -257,6 +334,8 @@ export interface AttachmentMeta {
   filename: string;
   contentType: string;
   size: number;
+  storagePath?: string;
+  url?: string;
 }
 
 export interface MessageDTO {
@@ -265,6 +344,11 @@ export interface MessageDTO {
   channel_account_id: string;
   conversation_id: string;
   direction: 'inbound' | 'outbound' | 'system';
+  is_internal?: boolean;
+  mentioned_user_ids?: string[];
+  cc_addresses?: string[];
+  bcc_addresses?: string[];
+  sender_user_id?: string | null;
   sender_name: string;
   sender_address: string;
   recipient_address: string;
@@ -278,9 +362,165 @@ export interface MessageDTO {
   created_at: string;
 }
 
+export interface QuickReplyDTO {
+  id: string;
+  workspace_id: string;
+  shortcut: string;
+  title: string;
+  body: string;
+  category: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskDTO {
+  id: string;
+  workspace_id: string;
+  conversation_id: string | null;
+  contact_id: string | null;
+  assignee_id: string | null;
+  created_by: string | null;
+  title: string;
+  description: string;
+  priority: ConversationPriority;
+  status: 'open' | 'done';
+  due_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  assignee?: AssigneeMiniDTO | null;
+  contact?: Pick<ContactDTO, 'id' | 'display_name' | 'email' | 'company'> | null;
+  conversation?: Pick<ConversationDTO, 'id' | 'channel_type' | 'subject' | 'last_message_preview'> | null;
+}
+
+export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export interface BusinessHoursDay {
+  enabled: boolean;
+  start: string; // HH:mm
+  end: string; // HH:mm
+}
+
+export interface BusinessHoursConfig {
+  enabled: boolean;
+  schedule: Record<WeekdayKey, BusinessHoursDay>;
+}
+
+export interface WorkspaceSettingsDTO {
+  workspace_id: string;
+  timezone: string;
+  business_hours: BusinessHoursConfig;
+  welcome_enabled: boolean;
+  welcome_message: string;
+  away_enabled: boolean;
+  away_message: string;
+  auto_reply_cooldown_minutes: number;
+  sla_first_response_minutes: number;
+  email_signature: string;
+  updated_at: string;
+}
+
+export type RoutingConditionField =
+  | 'channel_type'
+  | 'channel_account_id'
+  | 'keyword_contains'
+  | 'sender_contains'
+  | 'out_of_hours';
+
+export interface RoutingCondition {
+  field: RoutingConditionField;
+  operator: 'equals' | 'contains' | 'is_true';
+  value: string;
+}
+
+export type RoutingActionType =
+  | 'assign_user'
+  | 'assign_round_robin'
+  | 'add_tag'
+  | 'set_priority'
+  | 'send_auto_reply'
+  | 'create_task';
+
+export interface RoutingAction {
+  type: RoutingActionType;
+  value: string;
+}
+
+export interface RoutingRuleDTO {
+  id: string;
+  workspace_id: string;
+  name: string;
+  enabled: boolean;
+  priority: number;
+  match_mode: 'all' | 'any';
+  conditions: RoutingCondition[];
+  actions: RoutingAction[];
+  hit_count: number;
+  last_hit_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type NotificationWebhookProvider = 'generic' | 'slack' | 'feishu' | 'dingtalk' | 'telegram';
+export type NotificationWebhookEvent = 'new_message' | 'new_conversation' | 'sla_breach' | 'task_assigned';
+
+export interface NotificationWebhookDTO {
+  id: string;
+  workspace_id: string;
+  name: string;
+  provider: NotificationWebhookProvider;
+  url_preview: string;
+  events: NotificationWebhookEvent[];
+  enabled: boolean;
+  last_triggered_at: string | null;
+  last_status: string | null;
+  created_at: string;
+}
+
+export interface AnalyticsResponseDTO {
+  range: '7d' | '30d' | '90d';
+  summary: {
+    totalConversations: number;
+    openConversations: number;
+    snoozedConversations: number;
+    closedConversations: number;
+    newContacts: number;
+    totalMessages: number;
+    inboundMessages: number;
+    outboundMessages: number;
+    avgFirstResponseMinutes: number | null;
+    slaComplianceRate: number | null;
+    slaBreachedCount: number;
+    openTasksCount: number;
+  };
+  dailyTrend: Array<{
+    date: string;
+    conversations: number;
+    inbound: number;
+    outbound: number;
+  }>;
+  channelBreakdown: Array<{
+    channel_type: ChannelType;
+    conversations: number;
+    messages: number;
+  }>;
+  agentPerformance: Array<{
+    user_id: string;
+    full_name: string;
+    email: string;
+    assignedConversations: number;
+    closedConversations: number;
+    outboundMessages: number;
+    avgFirstResponseMinutes: number | null;
+    completedTasks: number;
+  }>;
+}
+
 export type RealtimeEvent =
   | { type: 'sync:started'; workspaceId: string; accountId: string }
   | { type: 'sync:completed'; workspaceId: string; accountId: string; newMessages: number }
   | { type: 'sync:error'; workspaceId: string; accountId: string; error: string }
   | { type: 'message:created'; workspaceId: string; conversationId: string; message: MessageDTO }
-  | { type: 'conversation:updated'; workspaceId: string; conversationId: string };
+  | { type: 'conversation:updated'; workspaceId: string; conversationId: string }
+  | { type: 'task:updated'; workspaceId: string; taskId: string }
+  | { type: 'sla:breached'; workspaceId: string; conversationId: string };

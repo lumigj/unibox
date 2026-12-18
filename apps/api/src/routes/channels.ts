@@ -6,6 +6,7 @@ import { emailAdapter, type EmailAccountCredentials } from '../channels/emailAda
 import { telegramAdapter } from '../channels/telegramAdapter.js';
 import { whatsappAdapter } from '../channels/whatsappAdapter.js';
 import { metaSocialAdapter } from '../channels/metaSocialAdapter.js';
+import { lineAdapter } from '../channels/lineAdapter.js';
 import {
   syncEmailAccount,
   syncTelegramAccount,
@@ -24,7 +25,8 @@ const emailCredSchema = z.object({
   smtpHost: z.string().trim().min(1, '请输入 SMTP 服务器'),
   smtpPort: z.coerce.number().int().min(1).max(65535),
   smtpSecure: z.boolean().default(true),
-  initialSyncLimit: z.coerce.number().int().min(5).max(100).optional().default(30)
+  initialSyncLimit: z.coerce.number().int().min(5).max(100).optional().default(30),
+  emailSignature: z.string().max(2000).optional().default('')
 });
 
 const telegramSchema = z.object({
@@ -54,16 +56,26 @@ const metaSocialSchema = z.object({
   skipVerify: z.boolean().optional().default(false)
 });
 
+const lineSchema = z.object({
+  display_name: z.string().trim().min(1, '请输入显示名称').max(80),
+  channelAccessToken: z.string().trim().min(10, '请输入 Channel Access Token'),
+  channelSecret: z.string().trim().min(6, '请输入 Channel Secret'),
+  basicId: z.string().trim().optional().default(''),
+  skipVerify: z.boolean().optional().default(false)
+});
+
 const webchatSchema = z.object({
   display_name: z.string().trim().min(1, '请输入挂件名称').max(80),
   allowedDomain: z.string().trim().optional().default('*'),
   welcomeMessage: z.string().trim().max(300).optional().default('您好，有什么可以帮您？'),
-  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#111111')
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#111111'),
+  position: z.enum(['right', 'left']).optional().default('right')
 });
 
 const patchChannelSchema = z.object({
   display_name: z.string().trim().min(1).max(80).optional(),
-  status: z.enum(['connected', 'paused']).optional()
+  status: z.enum(['connected', 'paused']).optional(),
+  config_public: z.record(z.unknown()).optional()
 });
 
 const SAFE_CHANNEL_SELECT =
@@ -164,7 +176,8 @@ export async function registerChannelRoutes(app: FastifyInstance) {
               smtpHost: d.smtpHost,
               smtpPort: d.smtpPort,
               smtpSecure: d.smtpSecure,
-              username: d.username
+              username: d.username,
+              emailSignature: d.emailSignature
             },
             credentials_enc: encryptJson({ password: d.password }),
             status: 'connected',
@@ -440,7 +453,82 @@ export async function registerChannelRoutes(app: FastifyInstance) {
   );
 
   // =========================================================================
-  // 5. WEBSITE LIVE CHAT WIDGET (100% READY FOR INSTANT LOCAL TESTING!)
+  // 5. LINE OFFICIAL ACCOUNT (MESSAGING API)
+  // =========================================================================
+  app.post<{ Params: { wsId: string } }>(
+    '/api/workspaces/:wsId/channels/line/test',
+    async (req, reply) => {
+      const parsed = lineSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: parsed.error.issues[0]?.message || '参数无效' });
+      }
+      try {
+        const info = await lineAdapter.verifyCredentials(parsed.data.channelAccessToken);
+        return { ok: true, bot: info, message: `校验成功：${info.displayName} (${info.basicId})` };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : '校验失败' });
+      }
+    }
+  );
+
+  app.post<{ Params: { wsId: string } }>(
+    '/api/workspaces/:wsId/channels/line',
+    async (req, reply) => {
+      const parsed = lineSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: parsed.error.issues[0]?.message || '参数无效' });
+      }
+      const d = parsed.data;
+      let basicId = d.basicId;
+      let displayName = d.display_name;
+      let status: 'connected' | 'paused' = 'connected';
+
+      if (!d.skipVerify) {
+        try {
+          const info = await lineAdapter.verifyCredentials(d.channelAccessToken);
+          basicId = info.basicId || basicId;
+          displayName = displayName || info.displayName;
+        } catch (err) {
+          return reply.code(400).send({ error: err instanceof Error ? err.message : 'LINE 校验失败' });
+        }
+      } else {
+        status = 'paused';
+      }
+
+      const accountAddress = basicId || `line_${crypto.randomBytes(4).toString('hex')}`;
+      const { data: inserted, error } = await req.supabase!
+        .from('channel_accounts')
+        .upsert(
+          {
+            workspace_id: req.params.wsId,
+            channel_type: 'line',
+            provider_preset: 'line_messaging_api',
+            display_name: displayName,
+            account_address: accountAddress,
+            config_public: { basicId: accountAddress },
+            credentials_enc: encryptJson({
+              channelAccessToken: d.channelAccessToken,
+              channelSecret: d.channelSecret
+            }),
+            status,
+            last_error: null,
+            created_by: req.authUser!.id,
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'workspace_id,channel_type,account_address' }
+        )
+        .select('*')
+        .single();
+
+      if (error || !inserted) {
+        return reply.code(400).send({ error: error?.message || '保存 LINE 配置失败' });
+      }
+      return reply.code(201).send({ channel: stripSecrets(inserted as ChannelAccountDbRow) });
+    }
+  );
+
+  // =========================================================================
+  // 6. WEBSITE LIVE CHAT WIDGET
   // =========================================================================
   app.post<{ Params: { wsId: string } }>(
     '/api/workspaces/:wsId/channels/webchat',
@@ -465,7 +553,8 @@ export async function registerChannelRoutes(app: FastifyInstance) {
             widgetKey,
             allowedDomain: d.allowedDomain || '*',
             welcomeMessage: d.welcomeMessage,
-            accentColor: d.accentColor
+            accentColor: d.accentColor,
+            position: d.position
           },
           credentials_enc: encryptJson({ widgetKey }),
           status: 'connected',
@@ -525,9 +614,24 @@ export async function registerChannelRoutes(app: FastifyInstance) {
       if (!parsed.success) {
         return reply.code(400).send({ error: parsed.error.issues[0]?.message || '参数无效' });
       }
+      const updateBody: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (parsed.data.display_name !== undefined) updateBody.display_name = parsed.data.display_name;
+      if (parsed.data.status !== undefined) updateBody.status = parsed.data.status;
+      if (parsed.data.config_public !== undefined) {
+        const { data: existing } = await req.supabase!
+          .from('channel_accounts')
+          .select('config_public')
+          .eq('workspace_id', req.params.wsId)
+          .eq('id', req.params.accountId)
+          .single();
+        updateBody.config_public = {
+          ...((existing?.config_public as Record<string, unknown>) || {}),
+          ...parsed.data.config_public
+        };
+      }
       const { data, error } = await req.supabase!
         .from('channel_accounts')
-        .update({ ...parsed.data, updated_at: new Date().toISOString() })
+        .update(updateBody)
         .eq('workspace_id', req.params.wsId)
         .eq('id', req.params.accountId)
         .select(SAFE_CHANNEL_SELECT)

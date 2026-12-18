@@ -4,47 +4,90 @@ import type {
   ChannelAccountDTO,
   ConversationDTO,
   MessageDTO,
+  QuickReplyDTO,
   RealtimeEvent,
-  WorkspaceDTO
+  TagDTO,
+  TaskDTO,
+  WorkspaceDTO,
+  WorkspaceInviteDTO,
+  WorkspaceMemberDTO
 } from '@unibox/shared';
 import { supabase } from './lib/supabase.ts';
 import { api, connectWorkspaceWs } from './lib/api.ts';
+import { notifyIncoming } from './lib/notifications.ts';
 import { AuthScreen } from './components/AuthScreen.tsx';
-import { Sidebar } from './components/Sidebar.tsx';
+import { Sidebar, type NavView } from './components/Sidebar.tsx';
 import { InboxView } from './components/InboxView.tsx';
+import { ContactsView } from './components/ContactsView.tsx';
+import { TasksView } from './components/TasksView.tsx';
+import { AutomationView } from './components/AutomationView.tsx';
+import { AnalyticsView } from './components/AnalyticsView.tsx';
+import { TeamView } from './components/TeamView.tsx';
 import { ChannelsView } from './components/ChannelsView.tsx';
 import { WorkspaceModal } from './components/WorkspaceModal.tsx';
 import { WidgetDemoPage } from './components/WidgetDemoPage.tsx';
 
 export default function App() {
-  const widgetDemoAccountId = new URLSearchParams(window.location.search).get('widgetDemo');
+  const params = new URLSearchParams(window.location.search);
+  const widgetDemoAccountId = params.get('widgetDemo');
   if (widgetDemoAccountId) {
     return <WidgetDemoPage accountId={widgetDemoAccountId} />;
   }
 
-  return <AuthenticatedApp />;
+  return <AuthenticatedApp initialInviteToken={params.get('invite') || ''} />;
 }
 
-function AuthenticatedApp() {
+function AuthenticatedApp({ initialInviteToken }: { initialInviteToken: string }) {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
+
+  const [inviteToken, setInviteToken] = useState(initialInviteToken);
+  const [inviteInfo, setInviteInfo] = useState<{
+    workspaceName: string;
+    role: string;
+    email: string;
+  } | null>(null);
 
   const [workspaces, setWorkspaces] = useState<WorkspaceDTO[]>([]);
   const [activeWsId, setActiveWsId] = useState<string>('');
   const [wsLoaded, setWsLoaded] = useState(false);
   const [newWsModalOpen, setNewWsModalOpen] = useState(false);
 
-  const [activeView, setActiveView] = useState<'inbox' | 'channels'>('inbox');
+  const [activeView, setActiveView] = useState<NavView>('inbox');
   const [navCollapsed, setNavCollapsed] = useState(false);
 
+  // Core workspace datasets
   const [channels, setChannels] = useState<ChannelAccountDTO[]>([]);
+  const [members, setMembers] = useState<WorkspaceMemberDTO[]>([]);
+  const [invites, setInvites] = useState<WorkspaceInviteDTO[]>([]);
+  const [tags, setTags] = useState<TagDTO[]>([]);
+  const [quickReplies, setQuickReplies] = useState<QuickReplyDTO[]>([]);
+  const [openTasksCount, setOpenTasksCount] = useState(0);
+
+  // Inbox datasets
   const [conversations, setConversations] = useState<ConversationDTO[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [activeConvDetail, setActiveConvDetail] = useState<ConversationDTO | null>(null);
   const [activeMessages, setActiveMessages] = useState<MessageDTO[]>([]);
+  const [relatedConversations, setRelatedConversations] = useState<
+    Array<{
+      id: string;
+      channel_type: string;
+      subject: string;
+      status: string;
+      last_message_preview: string;
+      last_message_at: string;
+    }>
+  >([]);
+  const [contactTasks, setContactTasks] = useState<TaskDTO[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
+  // Inbox filters
   const [channelTypeFilter, setChannelTypeFilter] = useState<string>('all');
   const [accountFilter, setAccountFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('open');
+  const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
+  const [tagFilter, setTagFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set());
   const [syncingAll, setSyncingAll] = useState(false);
@@ -57,8 +100,17 @@ function AuthenticatedApp() {
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToastMsg(''), 3400);
+    toastTimer.current = setTimeout(() => setToastMsg(''), 3600);
   }, []);
+
+  // Preview invite token before login
+  useEffect(() => {
+    if (!inviteToken) return;
+    void api
+      .previewInvite(inviteToken)
+      .then((res) => setInviteInfo(res.invite))
+      .catch(() => setInviteInfo(null));
+  }, [inviteToken]);
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => {
@@ -74,6 +126,7 @@ function AuthenticatedApp() {
         setChannels([]);
         setConversations([]);
         setActiveConvId(null);
+        setActiveConvDetail(null);
         setActiveMessages([]);
       }
     });
@@ -95,9 +148,46 @@ function AuthenticatedApp() {
     }
   }, [showToast]);
 
+  // Accept invite automatically after login
+  useEffect(() => {
+    if (!session || !inviteToken) return;
+    const tok = inviteToken;
+    setInviteToken('');
+    window.history.replaceState({}, '', window.location.pathname);
+    void api
+      .acceptInvite(tok)
+      .then(async (res) => {
+        showToast('已接受邀请并加入工作空间');
+        await loadWorkspaces();
+        if (res.workspaceId) setActiveWsId(res.workspaceId);
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : '接受邀请失败');
+      });
+  }, [session, inviteToken, loadWorkspaces, showToast]);
+
   useEffect(() => {
     if (session) void loadWorkspaces();
   }, [session, loadWorkspaces]);
+
+  const loadAuxData = useCallback(async (wsId: string) => {
+    if (!wsId) return;
+    try {
+      const [teamRes, tagsRes, qrRes, tasksRes] = await Promise.all([
+        api.getTeam(wsId),
+        api.listTags(wsId),
+        api.listQuickReplies(wsId),
+        api.listTasks(wsId, { status: 'open' })
+      ]);
+      setMembers(teamRes.members);
+      setInvites(teamRes.invites);
+      setTags(tagsRes.tags);
+      setQuickReplies(qrRes.quickReplies);
+      setOpenTasksCount(tasksRes.tasks.length);
+    } catch {
+      // non-fatal
+    }
+  }, []);
 
   const loadWorkspaceData = useCallback(
     async (wsId: string) => {
@@ -108,6 +198,9 @@ function AuthenticatedApp() {
           api.listConversations(wsId, {
             accountId: accountFilter,
             channelType: channelTypeFilter,
+            status: statusFilter,
+            assignee: assigneeFilter,
+            tagId: tagFilter,
             q: searchQuery
           })
         ]);
@@ -121,39 +214,59 @@ function AuthenticatedApp() {
         showToast(err instanceof Error ? err.message : '加载空间数据失败');
       }
     },
-    [accountFilter, channelTypeFilter, searchQuery, showToast]
+    [accountFilter, channelTypeFilter, statusFilter, assigneeFilter, tagFilter, searchQuery, showToast]
+  );
+
+  const loadConversationDetail = useCallback(
+    async (wsId: string, convId: string) => {
+      setLoadingMessages(true);
+      try {
+        const res = await api.getConversationMessages(wsId, convId);
+        setActiveConvDetail(res.conversation);
+        setActiveMessages(res.messages);
+        setRelatedConversations(res.relatedConversations || []);
+        setContactTasks(res.tasks || []);
+        setConversations((prev) =>
+          prev.map((c) => (c.id === res.conversation.id ? { ...c, unread_count: 0 } : c))
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '加载消息失败');
+      } finally {
+        setLoadingMessages(false);
+      }
+    },
+    [showToast]
   );
 
   useEffect(() => {
+    if (activeWsId) {
+      void loadAuxData(activeWsId);
+    }
+  }, [activeWsId, loadAuxData]);
+
+  useEffect(() => {
     if (activeWsId) void loadWorkspaceData(activeWsId);
-  }, [activeWsId, channelTypeFilter, accountFilter, searchQuery, loadWorkspaceData]);
+  }, [
+    activeWsId,
+    channelTypeFilter,
+    accountFilter,
+    statusFilter,
+    assigneeFilter,
+    tagFilter,
+    searchQuery,
+    loadWorkspaceData
+  ]);
 
   useEffect(() => {
     if (!activeWsId || !activeConvId) {
       setActiveMessages([]);
+      setActiveConvDetail(null);
+      setRelatedConversations([]);
+      setContactTasks([]);
       return;
     }
-    let cancelled = false;
-    setLoadingMessages(true);
-    void api
-      .getConversationMessages(activeWsId, activeConvId)
-      .then(({ conversation, messages }) => {
-        if (cancelled) return;
-        setActiveMessages(messages);
-        setConversations((prev) =>
-          prev.map((c) => (c.id === conversation.id ? { ...c, unread_count: 0 } : c))
-        );
-      })
-      .catch((err) => {
-        if (!cancelled) showToast(err instanceof Error ? err.message : '加载消息失败');
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingMessages(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeWsId, activeConvId, showToast]);
+    void loadConversationDetail(activeWsId, activeConvId);
+  }, [activeWsId, activeConvId, loadConversationDetail]);
 
   useEffect(() => {
     if (!session || !activeWsId) return;
@@ -176,13 +289,31 @@ function AuthenticatedApp() {
             prev.some((m) => m.id === ev.message.id) ? prev : [...prev, ev.message]
           );
         }
+        if (ev.message.direction === 'inbound' && !ev.message.is_internal) {
+          notifyIncoming(
+            `新消息 · ${ev.message.sender_name || '客户'}`,
+            ev.message.body_text
+          );
+        }
         void loadWorkspaceData(activeWsId);
       } else if (ev.type === 'conversation:updated') {
+        void loadWorkspaceData(activeWsId);
+        if (ev.conversationId === activeConvRef.current) {
+          void loadConversationDetail(activeWsId, ev.conversationId);
+        }
+      } else if (ev.type === 'task:updated') {
+        void loadAuxData(activeWsId);
+        if (activeConvRef.current) {
+          void loadConversationDetail(activeWsId, activeConvRef.current);
+        }
+      } else if (ev.type === 'sla:breached') {
+        notifyIncoming('Unibox SLA 超时提醒', '有客户会话已超过首次响应时限，请尽快回复');
+        showToast('有会话已超过 SLA 首次响应时限');
         void loadWorkspaceData(activeWsId);
       }
     });
     return disconnect;
-  }, [session, activeWsId, loadWorkspaceData, loadWorkspaces]);
+  }, [session, activeWsId, loadWorkspaceData, loadWorkspaces, loadAuxData, loadConversationDetail, showToast]);
 
   const handleSyncAll = async () => {
     if (!activeWsId || channels.length === 0) return;
@@ -214,9 +345,21 @@ function AuthenticatedApp() {
   }
 
   if (!session) {
-    return <AuthScreen />;
+    return (
+      <div className="h-full flex flex-col bg-[#FAF9F6]">
+        {inviteInfo && (
+          <div className="px-4 py-2.5 bg-[#111111] text-white text-[12.5px] text-center">
+            你受邀以 <b>{inviteInfo.role}</b> 身份加入工作空间 <b>「{inviteInfo.workspaceName}」</b>，登录或注册后将自动加入。
+          </div>
+        )}
+        <div className="flex-1 min-h-0">
+          <AuthScreen />
+        </div>
+      </div>
+    );
   }
 
+  const userId = session.user.id;
   const userEmail = session.user.email || '';
   const userName =
     (typeof session.user.user_metadata?.full_name === 'string' &&
@@ -237,13 +380,18 @@ function AuthenticatedApp() {
         userEmail={userEmail}
         userName={userName}
         totalUnread={totalUnread}
+        openTasksCount={openTasksCount}
         channelCount={channels.length}
         onSelectWorkspace={(wsId) => {
           setActiveWsId(wsId);
           setChannelTypeFilter('all');
           setAccountFilter('all');
+          setStatusFilter('open');
+          setAssigneeFilter('all');
+          setTagFilter('all');
           setSearchQuery('');
           setActiveConvId(null);
+          setActiveConvDetail(null);
           setActiveMessages([]);
         }}
         onOpenNewWorkspace={() => setNewWsModalOpen(true)}
@@ -257,43 +405,108 @@ function AuthenticatedApp() {
           activeView === 'inbox' ? (
             <InboxView
               workspaceId={activeWorkspace.id}
+              workspaceName={activeWorkspace.name}
+              currentUserId={userId}
+              currentUserName={userName}
               channels={channels}
+              members={members}
+              tags={tags}
+              quickReplies={quickReplies}
               conversations={conversations}
               activeConvId={activeConvId}
+              activeConvDetail={activeConvDetail}
               activeMessages={activeMessages}
+              relatedConversations={relatedConversations}
+              contactTasks={contactTasks}
               loadingMessages={loadingMessages}
               syncingAll={syncingAll || syncingIds.size > 0}
               channelTypeFilter={channelTypeFilter}
               accountFilter={accountFilter}
+              statusFilter={statusFilter}
+              assigneeFilter={assigneeFilter}
+              tagFilter={tagFilter}
               searchQuery={searchQuery}
               onSelectConversation={setActiveConvId}
               onChangeChannelTypeFilter={setChannelTypeFilter}
               onChangeAccountFilter={setAccountFilter}
+              onChangeStatusFilter={setStatusFilter}
+              onChangeAssigneeFilter={setAssigneeFilter}
+              onChangeTagFilter={setTagFilter}
               onChangeSearch={setSearchQuery}
               onSyncAll={handleSyncAll}
               onMessageSent={(convId, msg) => {
                 setActiveMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
-                setConversations((prev) =>
-                  prev
-                    .map((c) =>
-                      c.id === convId
-                        ? {
-                            ...c,
-                            last_message_preview: msg.body_text.slice(0, 160),
-                            last_message_at: msg.sent_at
-                          }
-                        : c
-                    )
-                    .sort(
-                      (a, b) =>
-                        new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime()
-                    )
-                );
+                if (!msg.is_internal) {
+                  setConversations((prev) =>
+                    prev
+                      .map((c) =>
+                        c.id === convId
+                          ? {
+                              ...c,
+                              last_message_preview: msg.body_text.slice(0, 160),
+                              last_message_at: msg.sent_at
+                            }
+                          : c
+                      )
+                      .sort(
+                        (a, b) =>
+                          new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime()
+                      )
+                  );
+                }
               }}
               onConversationUpdated={(updated) => {
+                setActiveConvDetail(updated);
                 setConversations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
               }}
+              onRefreshCurrent={() => {
+                void loadWorkspaceData(activeWorkspace.id);
+                if (activeConvId) void loadConversationDetail(activeWorkspace.id, activeConvId);
+                void loadAuxData(activeWorkspace.id);
+              }}
+              onRefreshTags={() => void loadAuxData(activeWorkspace.id)}
               onGoChannels={() => setActiveView('channels')}
+              onToast={showToast}
+            />
+          ) : activeView === 'contacts' ? (
+            <ContactsView
+              workspaceId={activeWorkspace.id}
+              tags={tags}
+              onRefreshTags={() => void loadAuxData(activeWorkspace.id)}
+              onToast={showToast}
+            />
+          ) : activeView === 'tasks' ? (
+            <TasksView
+              workspaceId={activeWorkspace.id}
+              currentUserId={userId}
+              members={members}
+              onJumpConversation={(convId) => {
+                setStatusFilter('all');
+                setActiveConvId(convId);
+                setActiveView('inbox');
+              }}
+              onToast={showToast}
+            />
+          ) : activeView === 'automation' ? (
+            <AutomationView
+              workspaceId={activeWorkspace.id}
+              channels={channels}
+              members={members}
+              quickReplies={quickReplies}
+              onRefreshQuickReplies={() => void loadAuxData(activeWorkspace.id)}
+              onToast={showToast}
+            />
+          ) : activeView === 'analytics' ? (
+            <AnalyticsView workspaceId={activeWorkspace.id} onToast={showToast} />
+          ) : activeView === 'team' ? (
+            <TeamView
+              workspaceId={activeWorkspace.id}
+              workspaceName={activeWorkspace.name}
+              currentUserId={userId}
+              currentRole={activeWorkspace.role}
+              members={members}
+              invites={invites}
+              onRefresh={() => void loadAuxData(activeWorkspace.id)}
               onToast={showToast}
             />
           ) : (

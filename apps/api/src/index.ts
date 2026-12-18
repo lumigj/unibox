@@ -1,16 +1,25 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import multipart from '@fastify/multipart';
 import websocket from '@fastify/websocket';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { env } from './env.js';
 import { createUserClient, verifyAccessToken, type AuthUser } from './supabase.js';
 import { wsHub } from './wsHub.js';
 import { startBackgroundSyncLoop } from './services/syncService.js';
+import { MAX_ATTACHMENT_BYTES } from './services/storageService.js';
 import { registerWorkspaceRoutes } from './routes/workspaces.js';
 import { registerChannelRoutes } from './routes/channels.js';
 import { registerConversationRoutes } from './routes/conversations.js';
 import { registerWebhookRoutes } from './routes/webhooks.js';
 import { registerWidgetRoutes } from './routes/widget.js';
+import { registerUploadRoutes } from './routes/uploads.js';
+import { registerQuickReplyRoutes } from './routes/quickReplies.js';
+import { registerTeamRoutes } from './routes/team.js';
+import { registerContactRoutes } from './routes/contacts.js';
+import { registerTaskRoutes } from './routes/tasks.js';
+import { registerAutomationRoutes } from './routes/automation.js';
+import { registerAnalyticsRoutes } from './routes/analytics.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -31,6 +40,13 @@ await app.register(cors, {
   credentials: true
 });
 
+await app.register(multipart, {
+  limits: {
+    fileSize: MAX_ATTACHMENT_BYTES,
+    files: 1
+  }
+});
+
 await app.register(websocket);
 
 app.get('/api/health', async () => ({
@@ -39,9 +55,9 @@ app.get('/api/health', async () => ({
   time: new Date().toISOString()
 }));
 
-const PUBLIC_API_PREFIXES = ['/api/health', '/api/webhooks/', '/api/widget/'];
+const PUBLIC_API_PREFIXES = ['/api/health', '/api/webhooks/', '/api/widget/', '/api/public/'];
 
-// Authenticate every /api/* route except public health, webhook & widget endpoints
+// Authenticate every /api/* route except public health, webhook, widget & public invite preview
 app.addHook('preHandler', async (req, reply) => {
   if (!req.url.startsWith('/api/')) return;
   if (PUBLIC_API_PREFIXES.some((p) => req.url.startsWith(p))) return;
@@ -69,6 +85,13 @@ await registerChannelRoutes(app);
 await registerConversationRoutes(app);
 await registerWebhookRoutes(app);
 await registerWidgetRoutes(app);
+await registerUploadRoutes(app);
+await registerQuickReplyRoutes(app);
+await registerTeamRoutes(app);
+await registerContactRoutes(app);
+await registerTaskRoutes(app);
+await registerAutomationRoutes(app);
+await registerAnalyticsRoutes(app);
 
 // Authenticated WebSocket stream scoped per workspaceId
 app.get<{ Querystring: { token?: string; workspaceId?: string } }>(

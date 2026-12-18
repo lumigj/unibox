@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
+  Code2,
   Copy,
   ExternalLink,
   Pause,
@@ -47,7 +48,8 @@ const ADDABLE_CHANNELS: ChannelType[] = [
   'webchat',
   'whatsapp',
   'messenger',
-  'instagram'
+  'instagram',
+  'line'
 ];
 
 function formatRelTime(iso: string | null): string {
@@ -79,6 +81,7 @@ export function ChannelsView({
 }: Props) {
   const [modalChannel, setModalChannel] = useState<ChannelType | null>(null);
   const [webhookModalAcc, setWebhookModalAcc] = useState<ChannelAccountDTO | null>(null);
+  const [embedModalAcc, setEmbedModalAcc] = useState<ChannelAccountDTO | null>(null);
 
   // Email fields
   const [preset, setPreset] = useState<EmailProviderPreset>('gmail');
@@ -114,6 +117,12 @@ export function ChannelsView({
   const [wcDomain, setWcDomain] = useState('*');
   const [wcWelcome, setWcWelcome] = useState('您好，有什么可以帮您？');
   const [wcColor, setWcColor] = useState('#111111');
+  const [wcPosition, setWcPosition] = useState<'right' | 'left'>('right');
+
+  // LINE fields
+  const [lineToken, setLineToken] = useState('');
+  const [lineSecret, setLineSecret] = useState('');
+  const [lineBasicId, setLineBasicId] = useState('');
 
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -223,6 +232,14 @@ export function ChannelsView({
           appSecret: metaAppSecret.trim()
         });
         setTestOkMsg(res.message);
+      } else if (modalChannel === 'line') {
+        const res = await api.testLineChannel(workspaceId, {
+          display_name: displayName.trim() || 'LINE Official Account',
+          channelAccessToken: lineToken.trim(),
+          channelSecret: lineSecret.trim(),
+          basicId: lineBasicId.trim()
+        });
+        setTestOkMsg(res.message);
       }
     } catch (err) {
       setFormErr(err instanceof Error ? err.message : '连接测试失败');
@@ -272,14 +289,26 @@ export function ChannelsView({
         });
         setWebhookModalAcc(channel);
         onToast(`${CHANNEL_CATALOG[modalChannel].label} 配置已保存`);
+      } else if (modalChannel === 'line') {
+        const { channel } = await api.connectLineChannel(workspaceId, {
+          display_name: displayName.trim() || 'LINE Official Account',
+          channelAccessToken: lineToken.trim(),
+          channelSecret: lineSecret.trim(),
+          basicId: lineBasicId.trim(),
+          skipVerify
+        });
+        setWebhookModalAcc(channel);
+        onToast(skipVerify ? 'LINE 配置已保存' : 'LINE Official Account 已接入');
       } else if (modalChannel === 'webchat') {
-        await api.connectWebchatChannel(workspaceId, {
+        const { channel } = await api.connectWebchatChannel(workspaceId, {
           display_name: displayName.trim() || '官网在线客服',
           allowedDomain: wcDomain.trim() || '*',
           welcomeMessage: wcWelcome.trim(),
-          accentColor: wcColor
+          accentColor: wcColor,
+          position: wcPosition
         });
-        onToast('官网在线客服已创建，点击「打开访客测试页」即可体验实时对话');
+        setEmbedModalAcc(channel);
+        onToast('官网在线客服已创建，可复制嵌入代码或直接打开测试页');
       }
       setModalChannel(null);
       await onRefresh();
@@ -341,8 +370,14 @@ export function ChannelsView({
     if (acc.channel_type === 'whatsapp') {
       return `${apiOrigin}/api/webhooks/whatsapp/${acc.id}`;
     }
+    if (acc.channel_type === 'line') {
+      return `${apiOrigin}/api/webhooks/line/${acc.id}`;
+    }
     return `${apiOrigin}/api/webhooks/meta/${acc.channel_type}/${acc.id}`;
   };
+
+  const getWidgetEmbedSnippet = (acc: ChannelAccountDTO) =>
+    `<script src="${window.location.origin}/widget.js" data-account="${acc.id}" data-api="${apiOrigin}" async></script>`;
 
   return (
     <div className="flex-1 bg-white border border-[#D3CEC6] rounded-[10px] overflow-y-auto">
@@ -386,7 +421,8 @@ export function ChannelsView({
                 const isWebhook =
                   acc.channel_type === 'whatsapp' ||
                   acc.channel_type === 'messenger' ||
-                  acc.channel_type === 'instagram';
+                  acc.channel_type === 'instagram' ||
+                  acc.channel_type === 'line';
 
                 return (
                   <div
@@ -474,15 +510,25 @@ export function ChannelsView({
                         </button>
                       )}
                       {acc.channel_type === 'webchat' && (
-                        <a
-                          href={`/?widgetDemo=${encodeURIComponent(acc.id)}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="btn-secondary h-7 px-2.5 text-[12px] inline-flex items-center gap-1 no-underline"
-                        >
-                          <ExternalLink size={12} />
-                          <span>访客测试页</span>
-                        </a>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setEmbedModalAcc(acc)}
+                            className="btn-secondary h-7 px-2.5 text-[12px] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Code2 size={12} />
+                            <span>嵌入代码</span>
+                          </button>
+                          <a
+                            href={`/?widgetDemo=${encodeURIComponent(acc.id)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-secondary h-7 px-2.5 text-[12px] inline-flex items-center gap-1 no-underline"
+                          >
+                            <ExternalLink size={12} />
+                            <span>访客测试页</span>
+                          </a>
+                        </>
                       )}
                       <button
                         type="button"
@@ -975,6 +1021,74 @@ export function ChannelsView({
                 </>
               )}
 
+              {/* LINE OFFICIAL ACCOUNT FORM */}
+              {modalChannel === 'line' && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        显示名称 *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder="LINE 官方客服"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                        Basic ID（选填）
+                      </label>
+                      <input
+                        type="text"
+                        value={lineBasicId}
+                        onChange={(e) => setLineBasicId(e.target.value)}
+                        placeholder="@your-line-id"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] font-mono outline-none focus:border-[#111111]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                      Channel Access Token (Long-lived) *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={lineToken}
+                      onChange={(e) => setLineToken(e.target.value)}
+                      placeholder="从 LINE Developers Messaging API 获取"
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12.5px] font-mono outline-none focus:border-[#111111]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[#333333] mb-1">
+                      Channel Secret *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={lineSecret}
+                      onChange={(e) => setLineSecret(e.target.value)}
+                      placeholder="用于校验 X-Line-Signature 请求签名"
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[12.5px] font-mono outline-none focus:border-[#111111]"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-[12px] text-[#333333] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={skipVerify}
+                      onChange={(e) => setSkipVerify(e.target.checked)}
+                      className="accent-[#111111]"
+                    />
+                    <span>暂不校验连通性（仅保存配置）</span>
+                  </label>
+                </>
+              )}
+
               {/* WEBCHAT FORM */}
               {modalChannel === 'webchat' && (
                 <>
@@ -1015,20 +1129,33 @@ export function ChannelsView({
                       className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] outline-none focus:border-[#111111]"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[12px] font-medium text-[#333333] mb-1">主题色</label>
-                    <div className="flex items-center gap-2">
-                      {['#111111', '#2F6A5E', '#FF5600', '#1D4ED8'].map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setWcColor(c)}
-                          className={`w-6 h-6 rounded-full cursor-pointer ${
-                            wcColor === c ? 'ring-2 ring-offset-2 ring-[#111111]' : ''
-                          }`}
-                          style={{ background: c }}
-                        />
-                      ))}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">主题色</label>
+                      <div className="flex items-center gap-2 pt-1">
+                        {['#111111', '#2F6A5E', '#FF5600', '#1D4ED8'].map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setWcColor(c)}
+                            className={`w-6 h-6 rounded-full cursor-pointer ${
+                              wcColor === c ? 'ring-2 ring-offset-2 ring-[#111111]' : ''
+                            }`}
+                            style={{ background: c }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[#333333] mb-1">悬浮位置</label>
+                      <select
+                        value={wcPosition}
+                        onChange={(e) => setWcPosition(e.target.value as 'right' | 'left')}
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D3CEC6] text-[13px] bg-white"
+                      >
+                        <option value="right">右下角</option>
+                        <option value="left">左下角</option>
+                      </select>
                     </div>
                   </div>
                 </>
@@ -1152,6 +1279,54 @@ export function ChannelsView({
                 >
                   知道了
                 </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* WebChat Embed Script Modal */}
+      {embedModalAcc && (
+        <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4">
+          <div className="w-full max-w-[540px] bg-white border border-[#D3CEC6] rounded-[10px] overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E7E3DB]">
+              <h2 className="text-[15px] font-semibold text-[#111111] m-0">
+                官网嵌入代码 · {embedModalAcc.display_name}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEmbedModalAcc(null)}
+                className="w-7 h-7 rounded-[6px] grid place-items-center text-[#666666] hover:bg-[#F1EEE9] cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-[12.5px] text-[#666666] m-0">
+                将以下一行脚本粘贴到客户官网 HTML 的 <code className="font-mono">&lt;/body&gt;</code> 标签之前，页面右下角即会出现实时在线客服气泡（采用 Shadow DOM 样式隔离，不污染宿主样式，支持离线留言和文件上传）：
+              </p>
+              <pre className="p-3 rounded-[6px] bg-[#FAF9F6] border border-[#D3CEC6] text-[12px] font-mono text-[#111111] overflow-x-auto whitespace-pre-wrap break-all">
+                {getWidgetEmbedSnippet(embedModalAcc)}
+              </pre>
+              <div className="flex items-center justify-between pt-2">
+                <a
+                  href={`/?widgetDemo=${encodeURIComponent(embedModalAcc.id)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[12.5px] text-[#111111] underline inline-flex items-center gap-1"
+                >
+                  <ExternalLink size={12} />
+                  打开独立访客测试页
+                </a>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copyText(getWidgetEmbedSnippet(embedModalAcc), '嵌入脚本')}
+                    className="btn-primary h-8 px-4 text-[12.5px] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy size={12} />
+                    <span>复制脚本</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

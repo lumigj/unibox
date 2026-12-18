@@ -60,6 +60,19 @@ function createSmtpTransporter(cfg: EmailAccountCredentials) {
   });
 }
 
+function extractAllAddresses(obj: AddressObject | AddressObject[] | undefined): string[] {
+  if (!obj) return [];
+  const list = Array.isArray(obj) ? obj : [obj];
+  const out: string[] = [];
+  for (const item of list) {
+    for (const v of item.value || []) {
+      const addr = (v.address || '').trim().toLowerCase();
+      if (addr && !out.includes(addr)) out.push(addr);
+    }
+  }
+  return out;
+}
+
 function extractFirstAddress(obj: AddressObject | AddressObject[] | undefined): { address: string; name: string } {
   if (!obj) return { address: '', name: '' };
   const list = Array.isArray(obj) ? obj : [obj];
@@ -185,6 +198,7 @@ async function fetchFolderMessages(
       const parsed = await simpleParser(msg.source);
       const from = extractFirstAddress(parsed.from);
       const to = extractFirstAddress(parsed.to);
+      const ccAddresses = extractAllAddresses(parsed.cc);
 
       const direction: 'inbound' | 'outbound' =
         isSentFolder || from.address === ownEmail ? 'outbound' : 'inbound';
@@ -214,11 +228,22 @@ async function fetchFolderMessages(
           ? refsRaw
           : null;
 
-      const attachments: AttachmentMeta[] = (parsed.attachments || []).map((a) => ({
-        filename: a.filename || 'attachment',
-        contentType: a.contentType || 'application/octet-stream',
-        size: a.size || 0
-      }));
+      const attachments: AttachmentMeta[] = [];
+      const rawAttachments: Array<{
+        filename: string;
+        contentType: string;
+        size: number;
+        content: Buffer;
+      }> = [];
+      for (const a of (parsed.attachments || []).slice(0, 5)) {
+        const filename = a.filename || 'attachment';
+        const contentType = a.contentType || 'application/octet-stream';
+        const size = a.size || (Buffer.isBuffer(a.content) ? a.content.length : 0);
+        attachments.push({ filename, contentType, size });
+        if (Buffer.isBuffer(a.content) && a.content.length > 0 && a.content.length <= 10 * 1024 * 1024) {
+          rawAttachments.push({ filename, contentType, size: a.content.length, content: a.content });
+        }
+      }
 
       const sentDate =
         parsed.date instanceof Date
@@ -237,10 +262,12 @@ async function fetchFolderMessages(
         senderAddress: from.address || ownEmail,
         senderName: from.name || from.address || ownEmail,
         recipientAddress: to.address || ownEmail,
+        ccAddresses,
         subject,
         bodyText,
         bodyHtml: typeof parsed.html === 'string' ? parsed.html.slice(0, 120000) : null,
         attachments,
+        rawAttachments,
         sentAt: sentDate.toISOString()
       });
     }
@@ -353,9 +380,11 @@ export class EmailChannelAdapter implements ChannelAdapter<EmailAccountCredentia
     payload: OutboundSendPayload
   ): Promise<OutboundSendResult> {
     const smtp = createSmtpTransporter(cfg);
-    const replySubject = /^re\s*[:：]/i.test(payload.subject)
-      ? payload.subject
-      : `Re: ${payload.subject || '(No Subject)'}`;
+    const finalSubject = payload.isNewEmail
+      ? payload.subject || '(No Subject)'
+      : /^re\s*[:：]/i.test(payload.subject)
+        ? payload.subject
+        : `Re: ${payload.subject || '(No Subject)'}`;
 
     try {
       const info = await smtp.sendMail({
@@ -363,10 +392,20 @@ export class EmailChannelAdapter implements ChannelAdapter<EmailAccountCredentia
           ? `"${cfg.displayName.replace(/"/g, '')}" <${cfg.accountAddress}>`
           : cfg.accountAddress,
         to: payload.toAddress,
-        subject: replySubject,
+        cc: payload.cc && payload.cc.length > 0 ? payload.cc : undefined,
+        bcc: payload.bcc && payload.bcc.length > 0 ? payload.bcc : undefined,
+        subject: finalSubject,
         text: payload.bodyText,
         inReplyTo: payload.inReplyTo || undefined,
-        references: payload.referencesHeader || payload.inReplyTo || undefined
+        references: payload.referencesHeader || payload.inReplyTo || undefined,
+        attachments:
+          payload.attachments && payload.attachments.length > 0
+            ? payload.attachments.map((a) => ({
+                filename: a.filename,
+                content: a.content,
+                contentType: a.contentType
+              }))
+            : undefined
       });
       smtp.close();
       return {

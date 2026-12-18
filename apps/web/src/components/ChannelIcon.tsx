@@ -1,4 +1,12 @@
-import { Globe, Instagram, Mail, MessageCircle, MessagesSquare, Send } from 'lucide-react';
+import {
+  Globe,
+  Instagram,
+  Mail,
+  MessageCircle,
+  MessageSquare,
+  MessagesSquare,
+  Send
+} from 'lucide-react';
 import type { ChannelType } from '@unibox/shared';
 
 interface Props {
@@ -13,6 +21,7 @@ const DOT_COLORS: Record<ChannelType, string> = {
   whatsapp: '#25D366',
   messenger: '#0084FF',
   instagram: '#E1306C',
+  line: '#06C755',
   webchat: '#2F6A5E'
 };
 
@@ -32,6 +41,8 @@ export function ChannelIcon({ type, size = 15, boxed }: Props) {
       <MessagesSquare size={size} />
     ) : type === 'instagram' ? (
       <Instagram size={size} />
+    ) : type === 'line' ? (
+      <MessageSquare size={size} />
     ) : (
       <Globe size={size} />
     );

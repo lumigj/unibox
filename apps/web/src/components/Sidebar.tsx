@@ -1,28 +1,43 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  BarChart3,
   Check,
+  CheckSquare,
   ChevronDown,
+  Contact,
   Inbox,
   LogOut,
   Mail,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus
+  Plus,
+  Users,
+  Workflow
 } from 'lucide-react';
 import type { WorkspaceDTO } from '@unibox/shared';
+
+export type NavView =
+  | 'inbox'
+  | 'contacts'
+  | 'tasks'
+  | 'automation'
+  | 'analytics'
+  | 'team'
+  | 'channels';
 
 interface Props {
   workspaces: WorkspaceDTO[];
   activeWorkspace: WorkspaceDTO | null;
-  activeView: 'inbox' | 'channels';
+  activeView: NavView;
   collapsed: boolean;
   userEmail: string;
   userName: string;
   totalUnread: number;
+  openTasksCount: number;
   channelCount: number;
   onSelectWorkspace: (wsId: string) => void;
   onOpenNewWorkspace: () => void;
-  onSelectView: (view: 'inbox' | 'channels') => void;
+  onSelectView: (view: NavView) => void;
   onToggleCollapse: () => void;
   onSignOut: () => void;
 }
@@ -35,6 +50,7 @@ export function Sidebar({
   userEmail,
   userName,
   totalUnread,
+  openTasksCount,
   channelCount,
   onSelectWorkspace,
   onOpenNewWorkspace,
@@ -61,6 +77,21 @@ export function Sidebar({
     .map((s) => s[0]?.toUpperCase() || '')
     .join('')
     .slice(0, 2);
+
+  const navItems: Array<{
+    id: NavView;
+    label: string;
+    icon: typeof Inbox;
+    badge?: number;
+  }> = [
+    { id: 'inbox', label: '收件箱', icon: Inbox, badge: totalUnread || undefined },
+    { id: 'contacts', label: '联系人', icon: Contact },
+    { id: 'tasks', label: '跟进待办', icon: CheckSquare, badge: openTasksCount || undefined },
+    { id: 'automation', label: '自动化', icon: Workflow },
+    { id: 'analytics', label: '数据看板', icon: BarChart3 },
+    { id: 'team', label: '团队', icon: Users },
+    { id: 'channels', label: '渠道账号', icon: Mail, badge: channelCount || undefined }
+  ];
 
   return (
     <aside
@@ -160,53 +191,37 @@ export function Sidebar({
 
       {/* Primary Nav */}
       <nav className="flex-1 flex flex-col gap-0.5 min-h-0">
-        <button
-          type="button"
-          onClick={() => onSelectView('inbox')}
-          title="统一收件箱"
-          className={`w-full h-[34px] flex items-center gap-2.5 rounded-[6px] text-[13px] transition-colors cursor-pointer ${
-            collapsed ? 'justify-center px-0' : 'px-2.5'
-          } ${
-            activeView === 'inbox'
-              ? 'bg-[#F1EEE9] text-[#111111] font-semibold'
-              : 'text-[#333333] hover:bg-[#F1EEE9] hover:text-[#111111]'
-          }`}
-        >
-          <Inbox size={16} className={activeView === 'inbox' ? 'text-[#111111]' : 'text-[#666666]'} />
-          {!collapsed && (
-            <>
-              <span className="flex-1 text-left truncate">收件箱</span>
-              {totalUnread > 0 && (
-                <span className="font-mono text-[11px] text-[#666666] tabular-nums">
-                  {totalUnread}
-                </span>
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeView === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectView(item.id)}
+              title={item.label}
+              className={`w-full h-[34px] flex items-center gap-2.5 rounded-[6px] text-[13px] transition-colors cursor-pointer ${
+                collapsed ? 'justify-center px-0' : 'px-2.5'
+              } ${
+                active
+                  ? 'bg-[#F1EEE9] text-[#111111] font-semibold'
+                  : 'text-[#333333] hover:bg-[#F1EEE9] hover:text-[#111111]'
+              }`}
+            >
+              <Icon size={15} className={active ? 'text-[#111111]' : 'text-[#666666]'} />
+              {!collapsed && (
+                <>
+                  <span className="flex-1 text-left truncate">{item.label}</span>
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span className="font-mono text-[11px] text-[#666666] tabular-nums">
+                      {item.badge}
+                    </span>
+                  )}
+                </>
               )}
-            </>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSelectView('channels')}
-          title="渠道账号"
-          className={`w-full h-[34px] flex items-center gap-2.5 rounded-[6px] text-[13px] transition-colors cursor-pointer ${
-            collapsed ? 'justify-center px-0' : 'px-2.5'
-          } ${
-            activeView === 'channels'
-              ? 'bg-[#F1EEE9] text-[#111111] font-semibold'
-              : 'text-[#333333] hover:bg-[#F1EEE9] hover:text-[#111111]'
-          }`}
-        >
-          <Mail size={16} className={activeView === 'channels' ? 'text-[#111111]' : 'text-[#666666]'} />
-          {!collapsed && (
-            <>
-              <span className="flex-1 text-left truncate">渠道账号</span>
-              <span className="font-mono text-[11px] text-[#666666] tabular-nums">
-                {channelCount}
-              </span>
-            </>
-          )}
-        </button>
+            </button>
+          );
+        })}
       </nav>
 
       {/* Bottom User & Sign Out */}

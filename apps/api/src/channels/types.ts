@@ -1,5 +1,12 @@
 import type { AttachmentMeta, ChannelType } from '@unibox/shared';
 
+export interface RawBinaryAttachment {
+  filename: string;
+  contentType: string;
+  size: number;
+  content: Buffer;
+}
+
 export interface UnifiedSyncedMessage {
   externalMessageId: string;
   inReplyTo: string | null;
@@ -10,10 +17,12 @@ export interface UnifiedSyncedMessage {
   senderAddress: string;
   senderName: string;
   recipientAddress: string;
+  ccAddresses?: string[];
   subject: string;
   bodyText: string;
   bodyHtml: string | null;
   attachments: AttachmentMeta[];
+  rawAttachments?: RawBinaryAttachment[];
   sentAt: string;
 }
 
@@ -24,10 +33,18 @@ export interface SyncFetchResult {
 
 export interface OutboundSendPayload {
   toAddress: string;
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   bodyText: string;
   inReplyTo?: string | null;
   referencesHeader?: string | null;
+  isNewEmail?: boolean;
+  attachments?: Array<{
+    filename: string;
+    contentType: string;
+    content: Buffer;
+  }>;
 }
 
 export interface OutboundSendResult {
@@ -35,13 +52,13 @@ export interface OutboundSendResult {
   sentAt: string;
 }
 
-export interface ChannelAdapter<TConfig> {
+export interface ChannelAdapter<TCredentials = Record<string, unknown>> {
   readonly channelType: ChannelType;
-  verifyCredentials(config: TConfig): Promise<void>;
+  verifyCredentials(credentials: TCredentials): Promise<void>;
   fetchMessages(
-    config: TConfig,
+    credentials: TCredentials,
     cursor: Record<string, unknown>,
     limit?: number
   ): Promise<SyncFetchResult>;
-  sendOutbound(config: TConfig, payload: OutboundSendPayload): Promise<OutboundSendResult>;
+  sendOutbound(credentials: TCredentials, payload: OutboundSendPayload): Promise<OutboundSendResult>;
 }

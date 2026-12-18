@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { verifyMetaSignature, whatsappAdapter } from '../channels/whatsappAdapter.js';
 import { metaSocialAdapter } from '../channels/metaSocialAdapter.js';
+import { lineAdapter, verifyLineSignature } from '../channels/lineAdapter.js';
 import {
   getDecryptedSecret,
   ingestChannelMessages,
@@ -102,6 +103,40 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
       }
 
       const items = metaSocialAdapter.parseWebhook(req.body, ch);
+      if (items.length > 0) {
+        await ingestChannelMessages({
+          supabase: ctx.supabase,
+          account: ctx.account,
+          items,
+          broadcastRealtime: true
+        });
+        await ctx.supabase
+          .from('channel_accounts')
+          .update({ last_synced_at: new Date().toISOString(), status: 'connected' })
+          .eq('id', ctx.account.id);
+      }
+
+      return reply.code(200).send({ ok: true, ingested: items.length });
+    }
+  );
+
+  // LINE Official Account Inbound Webhook (POST)
+  app.post<{ Params: { accountId: string } }>(
+    '/api/webhooks/line/:accountId',
+    async (req, reply) => {
+      const ctx = await resolvePublicAccountContext(req.params.accountId);
+      if (!ctx || ctx.account.channel_type !== 'line') {
+        return reply.code(404).send({ error: 'LINE account not found' });
+      }
+
+      const secret = getDecryptedSecret<{ channelAccessToken: string; channelSecret?: string }>(ctx.account);
+      const raw = JSON.stringify(req.body || {});
+      const sig = req.headers['x-line-signature'] as string | undefined;
+      if (secret.channelSecret && sig && !verifyLineSignature(raw, sig, secret.channelSecret)) {
+        return reply.code(401).send({ error: 'Invalid X-Line-Signature' });
+      }
+
+      const items = await lineAdapter.parseWebhook(req.body, secret.channelAccessToken);
       if (items.length > 0) {
         await ingestChannelMessages({
           supabase: ctx.supabase,
