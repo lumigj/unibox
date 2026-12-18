@@ -1,0 +1,19 @@
+{
+  "name": "workai-nexus",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c cyan,magenta \"npm run dev -w @workai/api\" \"npm run dev -w @workai/web\"",
+    "dev:api": "npm run dev -w @workai/api",
+    "dev:web": "npm run dev -w @workai/web",
+    "build": "npm run build -w @workai/shared && npm run build -w @workai/api && npm run build -w @workai/web",
+    "typecheck": "npm run typecheck -w @workai/shared && npm run typecheck -w @workai/api && npm run typecheck -w @workai/web"
+  },
+  "devDependencies": {
+    "concurrently": "9.1.2"
+  }
+}
